@@ -700,14 +700,14 @@ impl Doctor<'_> {
             Err(failure) => ("unknown", failure.state()),
         };
         self.add("echo-cancel.module", state, detail, "");
-        let mut directories: Vec<PathBuf> = [
-            "/usr/lib/pipewire-0.3",
-            "/usr/lib64/pipewire-0.3",
-            "/usr/lib/x86_64-linux-gnu/pipewire-0.3",
-        ]
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
+        let mut directories: Vec<PathBuf> = vec![
+            PathBuf::from("/usr/lib/pipewire-0.3"),
+            PathBuf::from("/usr/lib64/pipewire-0.3"),
+            PathBuf::from(format!(
+                "/usr/lib/{}-linux-gnu/pipewire-0.3",
+                std::env::consts::ARCH
+            )),
+        ];
         if let Some(directory) =
             std::env::var_os("PIPEWIRE_MODULE_DIR").filter(|value| !value.is_empty())
         {
