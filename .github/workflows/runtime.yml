@@ -15,12 +15,21 @@ env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.90.0"
   CARGO_ABOUT_VERSION: "0.9.3"
-  CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
 
 jobs:
   runtime:
-    name: Build, test and package (Ubuntu 22.04)
-    runs-on: ubuntu-24.04
+    name: Build, test and package (Ubuntu 22.04, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            cargo-about-sha256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            cargo-about-sha256: eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
+    runs-on: ${{ matrix.runner }}
     # glibc 2.35, so the binary runs on Ubuntu 22.04, Debian 12 and newer distributions.
     container: ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffba04fb5e11
     defaults:
@@ -65,8 +74,10 @@ jobs:
         run: python3 tests/launcher/phase.py --source .tmp/pleamar-runtime
 
       - name: Install cargo-about
+        env:
+          CARGO_ABOUT_SHA256: ${{ matrix.cargo-about-sha256 }}
         run: |
-          archive=cargo-about-$CARGO_ABOUT_VERSION-x86_64-unknown-linux-musl
+          archive=cargo-about-$CARGO_ABOUT_VERSION-$(uname -m)-unknown-linux-musl
           curl --fail --location --silent --show-error -o "$RUNNER_TEMP/$archive.tar.gz" \
             "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$archive.tar.gz"
           printf '%s  %s\n' "$CARGO_ABOUT_SHA256" "$RUNNER_TEMP/$archive.tar.gz" | sha256sum --check
@@ -81,7 +92,7 @@ jobs:
       - name: Smoke-test the package
         run: |
           mkdir "$RUNNER_TEMP/unpacked"
-          tar -xzf dist/tohru-x86_64-linux.tar.gz -C "$RUNNER_TEMP/unpacked"
+          tar -xzf dist/tohru-${{ matrix.arch }}-linux.tar.gz -C "$RUNNER_TEMP/unpacked"
           cd "$RUNNER_TEMP/unpacked/tohru"
           if ldd bin/pleamar | grep 'not found'; then exit 1; fi
           PATH="$PWD/bin:$PATH" bin/tohru help >/dev/null
@@ -89,7 +100,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tohru-x86_64-linux
-          path: dist/tohru-x86_64-linux.tar.gz
+          name: tohru-${{ matrix.arch }}-linux
+          path: dist/tohru-${{ matrix.arch }}-linux.tar.gz
           if-no-files-found: error
           retention-days: 14

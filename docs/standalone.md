@@ -3,7 +3,7 @@
 Tohru supports Linux with systemd/logind and a compositor advertising
 `zwlr_layer_shell_v1`. Layer-shell is required even for Settings. Nix is optional;
 there is no dependency on a personal Nix checkout, model mount, output name or
-wallpaper service. The release currently targets x86_64 Linux/glibc 2.35+.
+wallpaper service. The release targets x86_64 and aarch64 Linux with glibc 2.35+.
 Other architectures require a source build and are unverified.
 
 The optional Discord desktop-first policy uses libnotify's `notify-send` with

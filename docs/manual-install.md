@@ -21,14 +21,15 @@ Run:
 
 ## Use a release
 
-Instead of building the runtime, you can download it. Each release has `tohru-x86_64-linux.tar.gz`, built on Ubuntu 22.04 by the repository's release workflow. It unpacks to `tohru/`: the patched `pleamar` binary next to the scripts in `bin/`, the scenes in `shell/`, and the licences of everything compiled into the binary in `LICENSE` and `licenses/`.
+Instead of building the runtime, you can download it. Each release has `tohru-x86_64-linux.tar.gz` and `tohru-aarch64-linux.tar.gz`, built on Ubuntu 22.04 by the repository's release workflow. It unpacks to `tohru/`: the patched `pleamar` binary next to the scripts in `bin/`, the scenes in `shell/`, and the licences of everything compiled into the binary in `LICENSE` and `licenses/`.
 
 ```sh
-curl -LO https://github.com/malinoskj2/tohru/releases/latest/download/tohru-x86_64-linux.tar.gz
+arch=$(uname -m)   # x86_64 or aarch64
+curl -LO https://github.com/malinoskj2/tohru/releases/latest/download/tohru-$arch-linux.tar.gz
 curl -LO https://github.com/malinoskj2/tohru/releases/latest/download/SHA256SUMS
-sha256sum --check SHA256SUMS
-gh attestation verify tohru-x86_64-linux.tar.gz --repo malinoskj2/tohru
-tar -xzf tohru-x86_64-linux.tar.gz
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify tohru-$arch-linux.tar.gz --repo malinoskj2/tohru
+tar -xzf tohru-$arch-linux.tar.gz
 export PATH="$PWD/tohru/bin:$PATH"
 ```
 
