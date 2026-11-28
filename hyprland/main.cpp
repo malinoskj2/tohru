@@ -21,6 +21,16 @@ APICALL PLUGIN_DESCRIPTION_INFO j2barBarsInit(HANDLE);
 APICALL void j2barBarsExit();
 
 namespace {
+// Hyprland's CFunctionHook refuses to hook on anything but x86_64, so the focus dips and chooser
+// transitions, which need one each, stay off there and the rest of the plugin still loads.
+#if defined(__x86_64__)
+constexpr bool functionHooks = true;
+constexpr const char* capabilities = "[\"focus-dips\",\"title-bars\",\"recession\",\"sheet-transitions\"]";
+#else
+constexpr bool functionHooks = false;
+constexpr const char* capabilities = "[\"title-bars\",\"recession\"]";
+#endif
+
 HANDLE pluginHandle = nullptr;
 SP<IPC::Socket1::SCommand> capabilitiesCommand;
 bool focusStarted = false;
@@ -66,10 +76,12 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     try {
         // Mark before entering each component so partial initialization is unwound too.
-        focusStarted = true;
-        j2barFocusInit(handle);
-        sheetStarted = true;
-        j2barSheetInit(handle);
+        if (functionHooks) {
+            focusStarted = true;
+            j2barFocusInit(handle);
+            sheetStarted = true;
+            j2barSheetInit(handle);
+        }
         recedeStarted = true;
         j2barRecedeInit(handle);
         barsStarted = true;
@@ -80,7 +92,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             .handler = [handle](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                 return "{\"protocol\":1,\"plugin\":\"desktop-effects\",\"hyprland_hash\":\"" +
                     HyprlandAPI::getHyprlandVersion(handle).hash +
-                    "\",\"capabilities\":[\"focus-dips\",\"title-bars\",\"recession\",\"sheet-transitions\"]}";
+                    "\",\"capabilities\":" + capabilities + "}";
             },
         });
         if (!capabilitiesCommand)

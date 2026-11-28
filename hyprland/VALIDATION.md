@@ -26,7 +26,9 @@
 - Lua example syntax passes `luac -p` (does not establish compositor semantics).
 - Packaging expressions parsed with `nix-instantiate --parse`; standalone
   flake resolves offline at the recorded nixpkgs pin. Nix package derivation
-  evaluates for x86_64-linux and aarch64-linux (only x86_64-linux is compiled).
+  evaluates for x86_64-linux and aarch64-linux. The aarch64 library was
+  cross-compiled and its make checks passed under qemu-user, but it was never loaded; there it skips the
+  focus dips and chooser transitions, whose function hooks Hyprland refuses off x86_64.
   The x86_64-linux plugin-only Nix build/install/fixup passed; final package
   check-phase validation is recorded in the progress log. No compositor or
   dependency build was needed.
