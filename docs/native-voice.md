@@ -9,7 +9,7 @@ visibility and reply policy.
 
 ## Build
 
-On x86-64 Linux:
+On x86-64 or aarch64 Linux:
 
 ```sh
 mkdir -p .tmp
@@ -60,6 +60,11 @@ Tohru is on screen and GPU memory use is under `vram_threshold_percent`:
 A sentence the worker cannot speak falls back to the low profile. If the worker
 breaks, every answer returns to the low profile and the selector tries again
 the next time Tohru appears. `{"event":"profile"}` reports each change.
+
+The high profile needs PyTorch with CUDA in `high.python`. On a machine without
+CUDA, which includes most aarch64 hosts, the worker exits with "torch reports no
+CUDA device" and the service stays on the low profile, so leave
+`high.enabled` off there.
 
 ## Verify without microphone access
 

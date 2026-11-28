@@ -7,7 +7,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
-  <a href="#status"><img src="https://img.shields.io/badge/platform-x86__64--linux-lightgrey" alt="Platform: x86_64-linux"></a>
+  <a href="#status"><img src="https://img.shields.io/badge/platform-x86__64%20%7C%20aarch64--linux-lightgrey" alt="Platform: x86_64-linux and aarch64-linux"></a>
   <a href="hyprland/README.md"><img src="https://img.shields.io/badge/Hyprland-0.57.2-58E1FF" alt="Hyprland 0.57.2"></a>
   <a href="runtime/pleamar/pin.json"><img src="https://img.shields.io/badge/Pleamar-0.7.27-1f6feb" alt="Pleamar 0.7.27"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental"></a>
@@ -121,7 +121,7 @@ export TOHRU_RUNTIME="$PWD/.tmp/pleamar-runtime/target/release/pleamar"
 - The Hyprland plugin registers its animation leaves only once it is loaded, which at startup is after your configuration runs. Set them as shown in `hyprland/examples/effects.lua`. Its unload and damage checks have not been done.
 - The native test suites run on a private headless Sway, not Hyprland, and check behaviour rather than looks or performance. They last passed on 2026-11-11. In the bar suite's `--services-only` mode the closing `quit` once took longer than its 10 s limit.
 - Optional standalone wallpaper and swayidle ownership are available. Layer-shell and systemd/logind are required; workspace/window capabilities depend on the compositor. See [standalone setup](docs/standalone.md). There is no screenshot tool.
-- x86_64-linux only. ARM is untested. Only tested with an NVIDIA GPU. Non-NixOS distributions are untested.
+- Built for x86_64-linux and aarch64-linux. aarch64 has only been cross-compiled, with its unit tests run under qemu-user; it has not run on ARM hardware. Only tested with an NVIDIA GPU. The high-VRAM voice profile needs CUDA; without it the voice service stays on the CPU profile. Non-NixOS distributions are untested.
 - Tohru needs its own patched Pleamar build. Stock Pleamar will not run the bar.
 
 ## Using it
