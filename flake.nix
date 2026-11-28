@@ -8,8 +8,7 @@
 
   outputs = { self, nixpkgs, hyprland-nixpkgs }:
     let
-      # Only the platform validated in this foundation checkpoint is exported.
-      systems = [ "x86_64-linux" ];
+      systems = [ "x86_64-linux" "aarch64-linux" ];
       eachSystem = nixpkgs.lib.genAttrs systems;
     in {
       packages = eachSystem (system:

@@ -8,7 +8,7 @@
 
 let
   pleamar = "${tohru.runtime}/bin/pleamar";
-  lvpIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json";
+  lvpIcd = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json";
 
   pythonWithPillow = pkgs.python3.withPackages (ps: [ ps.pillow ]);
 

@@ -1,16 +1,16 @@
 # Nix
 
-The flake only exports `x86_64-linux`.
+The flake exports `x86_64-linux` and `aarch64-linux`; `<system>` below is either. The voice service links upstream's prebuilt sherpa-onnx static libraries for the matching architecture.
 
 ## Flake outputs
 
 | Output | What it is |
 |---|---|
-| `packages.x86_64-linux.tohru` (also `default`) | The shell: scenes under `share/tohru/shell`, the `tohru` CLI and every launch wrapper, all pointed at the patched runtime |
-| `packages.x86_64-linux.pleamar-runtime` | The patched Pleamar 0.7.27 runtime on its own |
-| `packages.x86_64-linux.tohru-hyprland` | The Hyprland plugin, built against Hyprland 0.57.2 from the `hyprland-nixpkgs` input |
-| `apps.x86_64-linux.default` (also `shell`) | Runs `tohru-run`, the bar |
-| `apps.x86_64-linux.tohru` | Runs the `tohru` CLI |
+| `packages.<system>.tohru` (also `default`) | The shell: scenes under `share/tohru/shell`, the `tohru` CLI and every launch wrapper, all pointed at the patched runtime |
+| `packages.<system>.pleamar-runtime` | The patched Pleamar 0.7.27 runtime on its own |
+| `packages.<system>.tohru-hyprland` | The Hyprland plugin, built against Hyprland 0.57.2 from the `hyprland-nixpkgs` input |
+| `apps.<system>.default` (also `shell`) | Runs `tohru-run`, the bar |
+| `apps.<system>.tohru` | Runs the `tohru` CLI |
 | `overlays.default` | Adds `tohru-hyprland`, built against the Hyprland in the package set it is applied to |
 | `homeManagerModules.tohru` (also `default`) | The Home Manager module below |
 | `nixosModules.tohru-greeter` (also `default`) | NixOS module configuring `greetd` with `tohru-greeter` |
@@ -227,8 +227,8 @@ Its animation leaves (`hyprfocusIn`, `hyprsheetIn`, `hyprrecedeTilt` and the res
 ## Pinning
 
 - `nixpkgs` is pinned to `4fe25e12eb9f4c744966dd3de5a05246cf098601`. It builds the `packages` outputs. You can make it follow yours with `inputs.tohru.inputs.nixpkgs.follows = "nixpkgs";`.
-- `hyprland-nixpkgs` is pinned to `2786a2a72088ecf32aea5b3ec52099e6a7cff78f`, the package set with Hyprland 0.57.2. It is only used for `packages.x86_64-linux.tohru-hyprland`. Do not make it follow a nixpkgs that has a different Hyprland.
-- The Home Manager module builds `programs.tohru.package` and the plugin from the consumer's `pkgs`, not from the flake's pins. To use the flake's own build instead, set `programs.tohru.package = inputs.tohru.packages.x86_64-linux.default;`.
+- `hyprland-nixpkgs` is pinned to `2786a2a72088ecf32aea5b3ec52099e6a7cff78f`, the package set with Hyprland 0.57.2. It is only used for `packages.<system>.tohru-hyprland`. Do not make it follow a nixpkgs that has a different Hyprland.
+- The Home Manager module builds `programs.tohru.package` and the plugin from the consumer's `pkgs`, not from the flake's pins. To use the flake's own build instead, set `programs.tohru.package = inputs.tohru.packages.${pkgs.stdenv.hostPlatform.system}.default;`.
 - Pleamar is pinned separately in `runtime/pleamar/pin.json`: version 0.7.27, revision `dc902feb0ee9058b7db7c2bc2c9d59d9f655fd86`, with the archive hash. Both the Nix package and `runtime/pleamar/prepare.sh` read the archive and hash from `pin.json`, and both apply every `.patch` file in `runtime/pleamar/patches/` in name order. Changing the pin means editing `pin.json`, rebasing those patches and updating `runtime/pleamar/Cargo.lock`.
 
 `nix/tests/home-manager.nix` evaluates the module against a Home Manager input you supply and checks the options and units above.

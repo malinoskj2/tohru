@@ -9,13 +9,27 @@
   espeak-ng,
 }:
 let
+  # Upstream's prebuilt static libraries, per platform. Each archive has the same lib/ layout.
+  sherpaArchives = {
+    x86_64-linux = {
+      arch = "x64";
+      hash = "sha256-+SfmldKbjH6j/al+7SFSBLIQ/Vf5+vmQqTN3usCYrVc=";
+    };
+    aarch64-linux = {
+      arch = "aarch64";
+      hash = "sha256-EfmGD9TcGK85ekk+6by4jRjGuhsjX7MEHsGj72UiNks=";
+    };
+  };
+  sherpaArchive =
+    sherpaArchives.${stdenv.hostPlatform.system}
+      or (throw "tohru-voice-native: no sherpa-onnx static libraries for ${stdenv.hostPlatform.system}");
   # Native implementation code only. Model files always remain user configured.
   sherpaLibraries = stdenv.mkDerivation {
     pname = "sherpa-onnx-native-static";
     version = "2.0.3";
     src = fetchurl {
-      url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2";
-      hash = "sha256-+SfmldKbjH6j/al+7SFSBLIQ/Vf5+vmQqTN3usCYrVc=";
+      url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-${sherpaArchive.arch}-static-lib.tar.bz2";
+      inherit (sherpaArchive) hash;
     };
     dontBuild = true;
     installPhase = ''
@@ -25,7 +39,7 @@ let
     '';
     meta = {
       license = lib.licenses.asl20;
-      platforms = [ "x86_64-linux" ];
+      platforms = builtins.attrNames sherpaArchives;
     };
   };
 in
@@ -72,7 +86,7 @@ rustPlatform.buildRustPackage {
       lib.licenses.mit
       lib.licenses.asl20
     ];
-    platforms = [ "x86_64-linux" ];
+    platforms = builtins.attrNames sherpaArchives;
     mainProgram = "tohru-voice-native";
   };
 }
