@@ -233,6 +233,13 @@ Its animation leaves (`hyprfocusIn`, `hyprsheetIn`, `hyprrecedeTilt` and the res
 - The Home Manager module builds `programs.tohru.package` and the plugin from the consumer's `pkgs`, not from the flake's pins. To use the flake's own build instead, set `programs.tohru.package = inputs.tohru.packages.${pkgs.stdenv.hostPlatform.system}.default;`.
 - Pleamar is pinned separately in `runtime/pleamar/pin.json`: version 0.7.27, revision `dc902feb0ee9058b7db7c2bc2c9d59d9f655fd86`, with the archive hash. Both the Nix package and `runtime/pleamar/prepare.sh` read the archive and hash from `pin.json`, and both apply every `.patch` file in `runtime/pleamar/patches/` in name order. Changing the pin means editing `pin.json`, rebasing those patches and updating `runtime/pleamar/Cargo.lock`.
 
+`nix/tests/aarch64-cross.nix` checks the aarch64 build from an x86_64 host without binfmt: it cross-compiles Pleamar, the desktop helpers, the voice service and the Hyprland plugin, runs their unit tests and the plugin's checks under qemu-user, and runs every scene through the aarch64 Pleamar's `--check`. Tests that start another aarch64 program need binfmt and are left out. Only Tohru's own code builds; everything else comes from the binary cache.
+
+```sh
+nix build -L --impure --expr 'let f = builtins.getFlake "git+file://'"$PWD"'"; in
+  (import ./nix/tests/aarch64-cross.nix { inherit (f.inputs) nixpkgs hyprland-nixpkgs; }).all'
+```
+
 `nix/tests/home-manager.nix` evaluates the module against a Home Manager input you supply and checks the options and units above.
 
 Standalone services, read-only doctor, greetd templates and PipeWire setup are documented in [standalone.md](standalone.md). Managed `settings` can set all wallpaper, idle, font and voice environment keys without adding Nix-specific runtime paths. `systemd.components` uses the shared `share/tohru/session/services.json`; do not install generated standalone units on top of HM units.
