@@ -731,6 +731,28 @@ assistant.streaming = real_stream
 assert(#written == before_busy and not fact.ai_dragon_open)
 print("Needs You waits offscreen, speaks once with the prepared profile or low, and ignores stale readiness")
 
+local pending_alert = warm_alert("Still synthesizing")
+prepared_alert(pending_alert, 17)
+local retired_generation = written[#written].message.generation
+assert(fact.ai_dragon_open and not fact.ai_speaking)
+profiled["assistant.tts_speed"] = 90
+voice.configure(settings(profiled))
+assert(spawned[#spawned] == alert_service and written[#written].message.cmd == "tts")
+assert(not fact.ai_dragon_open and last_presence.visible == false, "hide releases the prepared worker")
+alert_service.line({event = "speaking", on = true, generation = retired_generation})
+prepared_alert(pending_alert, 17)
+assert(not fact.ai_dragon_open and not fact.ai_speaking, "retired output cannot reopen the dragon")
+finish_alert(warm_alert("Next alert"), 18, "Next alert")
+
+local offscreen = warm_alert("Still loading")
+profiled["assistant.tts_speed"] = 91
+voice.configure(settings(profiled))
+assert(written[#written - 1].message.cmd == "cancel_alert" and written[#written - 1].message.token == offscreen)
+prepared_alert(offscreen, 18)
+assert(not fact.ai_dragon_open)
+finish_alert(warm_alert("After settings change"), nil, "After settings change")
+print("Needs You settings changes retire pending synthesis and offscreen warmup")
+
 -- Right-clicking her while summoned ends the conversation at once: the service is told to hush and end,
 -- she leaves without lingering, and nothing opens. Right-clicking when she is not shown does nothing.
 local dismiss_service = spawned[#spawned]

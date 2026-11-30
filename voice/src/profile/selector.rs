@@ -145,10 +145,10 @@ pub(super) enum Presence {
     PreparedAlert,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Admission {
     Queue,
-    Immediate,
+    Immediate { foreground: bool },
 }
 
 /// Tells the desktop which profile now answers, and why.
@@ -191,6 +191,7 @@ pub(super) struct Core<B: Backend> {
     visible: bool,
     unload_at: Option<Instant>,
     preparation: Option<u64>,
+    takeover_reveal_by: Option<Instant>,
 }
 
 impl<B: Backend> Core<B> {
@@ -216,6 +217,7 @@ impl<B: Backend> Core<B> {
             visible: false,
             unload_at: None,
             preparation: None,
+            takeover_reveal_by: None,
         }
     }
 
@@ -255,7 +257,15 @@ impl<B: Backend> Core<B> {
             Event::CancelPreparation(token) => {
                 if self.preparation == Some(token) {
                     self.preparation = None;
-                    if !self.visible {
+                    if matches!(
+                        self.worker,
+                        Worker::Starting {
+                            admission: Admission::Immediate { foreground: true },
+                            ..
+                        }
+                    ) {
+                        self.hold_for_reveal();
+                    } else if !self.visible {
                         self.unload_at = Some(Instant::now() + self.config.unload_after);
                     }
                 }
@@ -283,10 +293,25 @@ impl<B: Backend> Core<B> {
                 if self.stopped(id) || self.current() != Some(id) {
                     return true;
                 }
-                drop(self.take_worker());
+                let retry = matches!(
+                    self.take_worker(),
+                    Worker::Starting {
+                        admission: Admission::Immediate { foreground: true },
+                        connected,
+                        ..
+                    } if !connected.load(Ordering::Acquire)
+                );
                 self.prepared(None);
                 log(&format!("voice profile: falling back to low; {reason}"));
                 (self.notify)(Active::Low, &reason);
+                if retry {
+                    // A later wake or show can belong to the same turn even if this retry fails first.
+                    self.takeover_reveal_by = Some(Instant::now() + REVEAL_GRACE);
+                    self.consider(Admission::Queue);
+                    if self.current().is_some() {
+                        self.hold_for_reveal();
+                    }
+                }
             }
             Event::Shutdown => {
                 self.visible = false;
@@ -310,15 +335,20 @@ impl<B: Backend> Core<B> {
     fn presence(&mut self, presence: Presence) {
         self.visible = presence != Presence::Hidden;
         self.unload_at = None;
-        if let Worker::Stopping { reload, .. } = &mut self.worker {
-            *reload = presence == Presence::Visible;
-            return;
-        }
         if self.visible {
-            if presence == Presence::Visible && self.current().is_none() {
-                self.consider(Admission::Queue);
+            if presence == Presence::Visible {
+                self.wake();
             }
             return;
+        }
+        self.takeover_reveal_by = None;
+        match &mut self.worker {
+            Worker::Starting {
+                admission: Admission::Immediate { foreground },
+                ..
+            } => *foreground = false,
+            Worker::Stopping { reload, .. } => *reload = false,
+            _ => {}
         }
         if self.current().is_none() || self.preparation.is_some() {
             return;
@@ -333,11 +363,28 @@ impl<B: Backend> Core<B> {
     /// Loads ahead of the show that follows a wake, and still releases it after the grace if
     /// that show never comes.
     fn wake(&mut self) {
-        if let Worker::Stopping { reload, .. } = &mut self.worker {
-            *reload = true;
-            return;
+        match &mut self.worker {
+            Worker::Starting {
+                admission: Admission::Immediate { foreground },
+                ..
+            } => {
+                *foreground = true;
+                if self.preparation.is_none() {
+                    self.hold_for_reveal();
+                }
+                return;
+            }
+            Worker::Stopping { reload, .. } => {
+                *reload = true;
+                return;
+            }
+            Worker::Ready { .. } | Worker::Starting { .. } => return,
+            Worker::Idle => {}
         }
-        if self.current().is_some() {
+        if self
+            .takeover_reveal_by
+            .is_some_and(|by| Instant::now() < by)
+        {
             return;
         }
         self.consider(Admission::Queue);
@@ -354,12 +401,14 @@ impl<B: Backend> Core<B> {
                 connected,
                 admission,
                 ..
-            } if *admission == Admission::Immediate || connected.load(Ordering::Acquire) => {
+            } if matches!(admission, Admission::Immediate { .. })
+                || connected.load(Ordering::Acquire) =>
+            {
                 self.unload_at = None;
             }
             Worker::Starting { .. } | Worker::Stopping { .. } => self.prepared(None),
             Worker::Idle => {
-                self.consider(Admission::Immediate);
+                self.consider(Admission::Immediate { foreground: false });
                 if self.current().is_none() {
                     self.prepared(None);
                 } else {
@@ -371,10 +420,16 @@ impl<B: Backend> Core<B> {
 
     fn prepared(&mut self, worker: Option<u64>) {
         if let Some(token) = self.preparation.take() {
-            if worker.is_some() && !self.visible {
-                self.unload_at = Some(Instant::now() + self.config.unload_after.max(REVEAL_GRACE));
+            if worker.is_some() {
+                self.hold_for_reveal();
             }
             super::prepared(token, worker);
+        }
+    }
+
+    fn hold_for_reveal(&mut self) {
+        if !self.visible {
+            self.unload_at = Some(Instant::now() + self.config.unload_after.max(REVEAL_GRACE));
         }
     }
 
@@ -421,7 +476,7 @@ impl<B: Backend> Core<B> {
             .vram_mib
             .unwrap_or_else(|| catalog::estimate_vram_mib(&models, self.high.precision));
         let mut config = self.config.clone();
-        if admission == Admission::Immediate {
+        if matches!(admission, Admission::Immediate { .. }) {
             config.queue_timeout = Duration::ZERO;
         }
         let launch = match self.backend.launch(&config, &self.high, &models, budget) {
@@ -770,6 +825,14 @@ mod tests {
         assert_eq!(harness.published.lock().unwrap().as_ref().unwrap().0, 1);
         assert_eq!(harness.launched(), vec![9000]);
         assert!(harness.core.unload_at().is_none());
+
+        harness.core.handle(Event::Presence(Presence::Hidden));
+        assert_eq!(harness.active(), Active::Low);
+        assert_eq!(
+            harness.stopped(),
+            1,
+            "the hidden dragon releases the reservation"
+        );
     }
 
     #[test]
@@ -842,6 +905,106 @@ mod tests {
         harness.settle();
         assert_eq!(harness.active(), Active::High);
         assert!(captured().is_empty());
+    }
+
+    #[test]
+    fn review_interactive_takeover_retains_ordinary_scheduler_queue() {
+        let mut harness = Harness::new(5, json!({}), |fake| {
+            fake.outcome = Err("scheduler declined immediate admission".into());
+        });
+        harness.core.handle(Event::Prepare(17));
+        harness.core.handle(Event::Wake);
+        harness.core.handle(Event::CancelPreparation(17));
+        harness.core.handle(Event::Presence(Presence::Visible));
+        harness.core.backend.outcome = Ok(());
+        harness.settle();
+        assert_eq!(
+            harness.record.lock().unwrap().queue_timeouts,
+            [Duration::ZERO, ProfileConfig::default().queue_timeout],
+            "interactive wake gets the normal queued admission after proactive denial"
+        );
+        harness.settle();
+        assert_eq!(harness.active(), Active::High);
+        assert_eq!(harness.launched().len(), 2);
+    }
+
+    #[test]
+    fn interactive_takeover_reuses_the_immediate_worker() {
+        let mut harness = Harness::new(0, json!({}), |_| {});
+        harness.core.handle(Event::Prepare(17));
+        harness.core.handle(Event::Wake);
+        harness.core.handle(Event::CancelPreparation(17));
+        harness.core.expire(Instant::now());
+        harness.settle();
+        harness.core.handle(Event::Presence(Presence::Visible));
+        harness.core.handle(Event::Wake);
+        assert_eq!(harness.active(), Active::High);
+        assert_eq!(harness.launched().len(), 1);
+        assert_eq!(harness.stopped(), 0);
+    }
+
+    #[test]
+    fn foreground_retries_only_an_unadmitted_immediate_worker_once() {
+        for (connected, hidden, launches) in [(false, false, 2), (true, false, 1), (false, true, 1)]
+        {
+            let mut harness = Harness::new(5, json!({}), |fake| {
+                fake.outcome = Err("worker failed".into());
+            });
+            harness.core.handle(Event::Prepare(17));
+            if connected {
+                let Worker::Starting { connected, .. } = &harness.core.worker else {
+                    panic!("expected an immediate worker");
+                };
+                connected.store(true, Ordering::Release);
+            }
+            harness.core.handle(Event::Presence(Presence::Visible));
+            harness.core.handle(Event::CancelPreparation(17));
+            if hidden {
+                harness.core.handle(Event::Presence(Presence::Hidden));
+            }
+            harness.settle();
+            if launches == 2 {
+                harness.settle();
+            }
+            assert_eq!(harness.active(), Active::Low);
+            assert_eq!(harness.launched().len(), launches);
+        }
+    }
+
+    #[test]
+    fn a_fast_failed_takeover_retry_is_not_repeated_when_the_dragon_appears() {
+        let mut harness = Harness::new(5, json!({}), |fake| {
+            fake.outcome = Err("no reservation".into());
+        });
+        harness.core.handle(Event::Prepare(17));
+        harness.core.handle(Event::Wake);
+        harness.core.handle(Event::CancelPreparation(17));
+        harness.settle();
+        harness.settle();
+        harness.core.handle(Event::Wake);
+        harness.core.handle(Event::Presence(Presence::Visible));
+        harness.core.handle(Event::Wake);
+        assert_eq!(harness.launched().len(), 2);
+
+        harness.core.handle(Event::Prepare(18));
+        harness.core.handle(Event::Wake);
+        harness.core.handle(Event::CancelPreparation(18));
+        harness.settle();
+        assert_eq!(
+            harness.launched().len(),
+            4,
+            "a new alert can record fresh interactive demand"
+        );
+        harness.settle();
+
+        harness.core.handle(Event::Presence(Presence::Hidden));
+        harness.core.handle(Event::Wake);
+        assert_eq!(
+            harness.launched().len(),
+            5,
+            "the next turn can request admission"
+        );
+        harness.settle();
     }
 
     #[test]

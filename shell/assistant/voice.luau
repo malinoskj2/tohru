@@ -919,8 +919,20 @@ return function(assistant, puppet, flight, service_executable)
             failures = 0
             start()
         elseif tts_changed then
+            cancel_warmup()
             tts.cmd = "tts"
             send(tts)
+            if alert_speech == turn_generation then
+                -- Reconfiguration stops synthesis even if the speaker never reported audio.
+                alert_speech = nil
+                turn_generation = turn_generation + 1
+                local was_speaking = fact.ai_speaking
+                fact.ai_speaking, fact.ai_mouth = false, 0
+                puppet.speaking(false, "interrupted")
+                if fact.ai_dragon_open and not fact.ai_voice_conversation then
+                    if was_speaking then linger() else show_dragon(false) end
+                end
+            end
         end
     end
 
