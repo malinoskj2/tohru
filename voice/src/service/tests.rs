@@ -119,7 +119,7 @@ struct Spoken {
 struct FakeSpeaker(Rc<RefCell<Spoken>>);
 
 impl Speech for FakeSpeaker {
-    fn start(&self, conversation: Value, _: Value) -> u64 {
+    fn start(&self, conversation: Value, _: Value, _: crate::speaker::SpeechProfile) -> u64 {
         let mut spoken = self.0.borrow_mut();
         spoken.said.push((conversation, String::new()));
         spoken.said.len() as u64 - 1

@@ -58,7 +58,7 @@ The bar process owns the one answer in flight, so its state survives closing the
 | `assistant_pick <row>`, `assistant_move <delta>`, `assistant_activate`, `assistant_search` | Open a history row; move in history or the picker; open the selected row; search again |
 | `assistant_dragon`, `assistant_dismiss` | Click and right-click on the summoned dragon: open her conversation, or end the conversation and hide her at once |
 | `assistant_menu`, `assistant_menu_close`, `assistant_show_history` | Toggle or close the mark's menu; open the popup on history |
-| `assistant_alert <0\|1>` | Surface a proactive alert (`tohru assistant alert`): reload the matching open chat or light up `ai_ready`, and notify `voice.luau` to speak when `1` and neither locked nor in DND |
+| `assistant_alert <0\|1\|2>` | Surface a proactive alert (`tohru assistant alert`): reload the matching open chat or light up `ai_ready`, and notify `voice.luau` to speak when neither locked nor in DND. `1` uses ordinary speech and `2` prepares the Needs You voice profile first |
 
 ## The service: `bin/tohru-assistant`
 

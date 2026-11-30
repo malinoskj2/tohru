@@ -22,9 +22,12 @@ _G.kill = function(id, how)
     else killed[#killed + 1] = {id, how} end
 end
 local diagnostics, presences, prepared = {}, {}, {}
+local last_presence
 _G.write = function(id, line)
     if line.value.cmd == "diagnostic" then diagnostics[#diagnostics + 1] = line.value
-    elseif line.value.cmd == "presence" then presences[#presences + 1] = line.value.visible
+    elseif line.value.cmd == "presence" then
+        last_presence = line.value
+        presences[#presences + 1] = line.value.visible
     elseif line.value.cmd == "prepare" then prepared[#prepared + 1] = line.value.texts
     else written[#written + 1] = {id = id, message = line.value} end
 end
@@ -671,7 +674,62 @@ profiled["assistant.voice_profiles.high.tts_speaker"] = "Vivian"
 voice.configure(settings(profiled))
 assert(#spawned == before_profiles + 2 and presences[#presences] == true)
 fact.ai_open = false
+visibility_listeners[1](false)
 print("Voice profile settings and presence passed")
+
+-- Needs You waits out the model load while hidden and commits one speech job using that worker.
+local alert_service = spawned[#spawned]
+local function warm_alert(message)
+    local before = #written
+    alert_listeners[1]("orca-chat", message, true, true)
+    local request = written[#written].message
+    assert(#written == before + 1 and request.cmd == "prepare_alert" and not fact.ai_dragon_open)
+    return request.token
+end
+local function prepared_alert(token, worker)
+    alert_service.line({event = "alert_prepared", token = token, worker = worker})
+end
+local function finish_alert(token, worker, message)
+    local before = #written
+    prepared_alert(token, worker)
+    assert(fact.ai_dragon_open and last_presence.visible and last_presence.load_high == false)
+    local start, finish = written[before + 1].message, written[before + 2].message
+    assert(#written == before + 2 and start.cmd == "speech_start" and start.alert_worker == (worker or 0))
+    assert(finish.cmd == "speech_end" and finish.text == message and finish.generation == start.generation)
+    prepared_alert(token, worker)
+    assert(#written == before + 2, "duplicate readiness never speaks again")
+    alert_service.line({event = "speaking", on = true, generation = start.generation, conversation = "orca-chat"})
+    alert_service.line({event = "speaking", on = false, generation = start.generation})
+    events.assistant_dragon()
+    assert(not fact.ai_dragon_open)
+end
+finish_alert(warm_alert("Ready to review"), 17, "Ready to review")
+finish_alert(warm_alert("CPU fallback"), nil, "CPU fallback")
+
+for _, cancel_warming in ipairs({
+    function() fact.notices_dnd = true; voice.dnd(); fact.notices_dnd = false end,
+    function() events.assistant_hush() end,
+    function()
+        alert_service.line({event = "hearing", on = true})
+        alert_service.line({event = "hearing", on = false})
+    end,
+}) do
+    local token = warm_alert("Retired alert")
+    local before = #written
+    cancel_warming()
+    assert(written[before + 1].message.cmd == "cancel_alert")
+    assert(written[before + 1].message.token == token)
+    local cancelled = #written
+    prepared_alert(token, 17)
+    assert(#written == cancelled and not fact.ai_dragon_open)
+end
+local token = warm_alert("A turn took the floor")
+local before_busy = #written
+assistant.streaming = function() return true end
+prepared_alert(token, 17)
+assistant.streaming = real_stream
+assert(#written == before_busy and not fact.ai_dragon_open)
+print("Needs You waits offscreen, speaks once with the prepared profile or low, and ignores stale readiness")
 
 -- Right-clicking her while summoned ends the conversation at once: the service is told to hush and end,
 -- she leaves without lingering, and nothing opens. Right-clicking when she is not shown does nothing.

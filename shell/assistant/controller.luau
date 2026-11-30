@@ -879,7 +879,7 @@ return function(settings)
             if chat_id ~= "" then ready_for = chat_id end
         end
         for _, listener in ipairs(alert_listeners) do
-            listener(chat_id, msg, speak == 1 or speak == true)
+            listener(chat_id, msg, speak == 1 or speak == 2 or speak == true, speak == 2)
         end
     end)
     on("assistant_close", function() close() end)

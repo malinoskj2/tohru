@@ -1,4 +1,5 @@
 use super::*;
+use crate::speaker::SpeechProfile;
 
 impl Voice {
     pub fn command(&mut self, message: Value) -> Result<()> {
@@ -16,9 +17,15 @@ impl Voice {
             }
             "speech_start" if !self.paused => {
                 self.generation = message["generation"].clone();
+                let profile = match message["alert_worker"].as_u64() {
+                    Some(0) => SpeechProfile::Prepared(None),
+                    Some(worker) => SpeechProfile::Prepared(Some(worker)),
+                    None => SpeechProfile::Interactive,
+                };
                 self.speech_job = Some(self.speaker.start(
                     message["conversation"].clone(),
                     message["generation"].clone(),
+                    profile,
                 ));
                 let background = message["background"] == true;
                 self.thinking = !background;
@@ -79,6 +86,7 @@ impl Voice {
                     let id = self.speaker.start(
                         message["conversation"].clone(),
                         message["generation"].clone(),
+                        SpeechProfile::Interactive,
                     );
                     self.speaker.feed(id, &text, true);
                     self.speech_job = Some(id);
@@ -132,7 +140,19 @@ impl Voice {
                     );
                 }
             }
-            "presence" => self.profiles.presence(message["visible"] == true),
+            "presence" => self
+                .profiles
+                .presence(message["visible"] == true, message["load_high"] != false),
+            "prepare_alert" => {
+                if let Some(token) = message["token"].as_u64() {
+                    self.profiles.prepare_alert(token);
+                }
+            }
+            "cancel_alert" => {
+                if let Some(token) = message["token"].as_u64() {
+                    self.profiles.cancel_alert(token);
+                }
+            }
             "prepare" => {
                 let texts = message["texts"]
                     .as_array()

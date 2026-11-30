@@ -65,15 +65,15 @@ return function(assistant, puppet, flight, service_executable)
     end)
 
     -- The service picks its voice profile when she comes onto the screen: the dragon or the popup.
-    function presence(force)
+    function presence(force, prepared_alert)
         local now = fact.ai_dragon_open == true or fact.ai_open == true
         if now ~= present or force then
             present = now
-            send({cmd = "presence", visible = now})
+            send({cmd = "presence", visible = now, load_high = not prepared_alert})
         end
     end
 
-    local function show_dragon(on)
+    local function show_dragon(on, prepared_alert)
         if puppet.turn then puppet.turn.cancel() end
         if not on then notice_reply = nil end
         if not on then task_speech.interrupt() end
@@ -94,7 +94,7 @@ return function(assistant, puppet, flight, service_executable)
             end
         end)
         puppet.visible(on)
-        presence()
+        presence(nil, prepared_alert)
     end
 
     -- She stays a moment after the last word, unless the conversation is still listening for more.
@@ -108,6 +108,76 @@ return function(assistant, puppet, flight, service_executable)
 
     send = function(message)
         if id then write(id, json.encode(message) .. "\n") end
+    end
+
+    local ALERTS_KEPT = 3
+    local held, waiting = {}, false
+    local warming, alert_serial, alert_speech = nil, 0, nil
+    local function hushed() return fact.ai_voice_paused or fact.notices_dnd end
+    local function talking()
+        return hearing or fact.ai_speaking or fact.ai_voice_conversation
+            or (alert_speech ~= nil and alert_speech == turn_generation)
+            or (assistant.streaming and assistant.streaming())
+    end
+
+    local function cancel_warmup()
+        if not warming then return end
+        send({cmd = "cancel_alert", token = warming.token})
+        warming = nil
+    end
+
+    local function cancel_alerts()
+        cancel_warmup()
+        held = {}
+    end
+
+    local function speak_alert(alert, worker)
+        turn_generation = turn_generation + 1
+        streaming_speech, streamed_text = false, false
+        local chat = (alert.chat and alert.chat ~= "") and alert.chat or conversation
+        if worker ~= nil then
+            alert_speech = turn_generation
+            spoken = chat
+            show_dragon(true, true)
+        end
+        send({cmd = "speech_start", generation = turn_generation, conversation = chat, alert_worker = worker})
+        send({cmd = "speech_end", generation = turn_generation, text = alert.text})
+    end
+
+    local function start_alert(alert)
+        if alert.prepare then
+            alert_serial = alert_serial + 1
+            alert.token, alert.generation = alert_serial, turn_generation
+            warming = alert
+            send({cmd = "prepare_alert", token = alert.token})
+        else
+            speak_alert(alert)
+        end
+    end
+
+    local function schedule_alerts()
+        if waiting or #held == 0 then return end
+        waiting = true
+        after(1000, function()
+            waiting = false
+            if not id or hushed() then cancel_alerts(); return end
+            if not warming and not talking() and #held > 0 then start_alert(table.remove(held, 1)) end
+            schedule_alerts()
+        end)
+    end
+
+    if assistant.on_alert then
+        assistant.on_alert(function(chat_id, msg, speak, prepare)
+            if not speak or not id or not msg or msg == "" or hushed() then return end
+            local alert = {chat = chat_id, text = msg, prepare = prepare}
+            if warming or talking() or #held > 0 then
+                if #held >= ALERTS_KEPT then table.remove(held, 1) end
+                held[#held + 1] = alert
+                schedule_alerts()
+            else
+                start_alert(alert)
+            end
+        end)
     end
 
     -- After the acknowledgement, the answer streams as it arrives rather than waiting for its end.
@@ -233,6 +303,7 @@ return function(assistant, puppet, flight, service_executable)
     end
 
     local function quiet()
+        cancel_alerts()
         retire_acks()
         notice_reply, follow_pending = nil, nil
         hearing = false
@@ -254,6 +325,7 @@ return function(assistant, puppet, flight, service_executable)
 
     -- A spoken turn quiets Home's task speech; only Home's own next owner turn rebinds it.
     local function ask_turn(prompt, opts)
+        cancel_warmup()
         task_speech.yield()
         turn_generation = turn_generation + 1
         streaming_speech = false
@@ -309,6 +381,13 @@ return function(assistant, puppet, flight, service_executable)
                 puppet.load(art)
             end
             voice_error(tostring(message.warning or ""))
+        elseif event == "alert_prepared" then
+            local alert = warming
+            if not alert or alert.token ~= message.token then return end
+            warming = nil
+            if alert.generation == turn_generation and not hushed() and not talking() then
+                speak_alert(alert, type(message.worker) == "number" and message.worker or 0)
+            end
         elseif event == "transcript" then
             transcript_serial = transcript_serial + 1
             local mine = transcript_serial
@@ -324,6 +403,7 @@ return function(assistant, puppet, flight, service_executable)
         elseif event == "conversation" then
             fact.ai_voice_conversation = message.on == true
             if message.on then
+                cancel_warmup()
                 show_dragon(true)
             else
                 if assistant.discard_draft then assistant.discard_draft() end
@@ -340,6 +420,7 @@ return function(assistant, puppet, flight, service_executable)
             end
         elseif event == "hearing" then
             hearing = message.on == true
+            if hearing then cancel_warmup() end
             if message.on then task_speech.silence() end
             if message.on then greeting_serial = greeting_serial + 1 end
             if not message.on then
@@ -405,13 +486,16 @@ return function(assistant, puppet, flight, service_executable)
             end
         elseif event == "speaking" then
             if message.generation and message.generation ~= turn_generation then return end
+            local alert = alert_speech ~= nil and message.generation == alert_speech
+            if alert and not message.on and not message.paused then alert_speech = nil end
             if not message.on and not message.paused then task_speech.finished(message.generation) end
             local state = message.paused and "paused" or (message.interrupted and "interrupted" or nil)
             fact.ai_speaking = message.on == true and not message.paused
             puppet.speaking(fact.ai_speaking, state)
             if fact.ai_speaking then
+                cancel_warmup()
                 spoken = message.conversation or conversation
-                show_dragon(true)
+                if not alert then show_dragon(true) end
             else
                 fact.ai_mouth = 0
                 if state ~= "paused" and not fact.ai_voice_conversation then linger() end
@@ -461,6 +545,11 @@ return function(assistant, puppet, flight, service_executable)
             end
         elseif event == "paused" then
             fact.ai_voice_paused = (message.reason or "") ~= ""
+            if fact.ai_voice_paused then
+                cancel_alerts()
+                if alert_speech == turn_generation and not fact.ai_speaking then linger() end
+                alert_speech = nil
+            end
         elseif event == "error" then
             voice_error(tostring(message.message or ""))
         end
@@ -496,6 +585,7 @@ return function(assistant, puppet, flight, service_executable)
             return
         end
         if not voice then
+            if kind == "start" then cancel_warmup() end
             if kind == "start" then notice_reply = nil end
             if kind == "start" then task_speech.interrupt() end
             if kind == "start" then voice_return.interrupt() end
@@ -506,6 +596,7 @@ return function(assistant, puppet, flight, service_executable)
             if kind ~= "start" and kind ~= "delta" and queued then flush_queued() end
             return
         end
+        if kind == "start" then cancel_warmup() end
         conversation = conv or conversation
         if barged then
             barged = false
@@ -601,50 +692,6 @@ return function(assistant, puppet, flight, service_executable)
     assistant.on_answer(answer_event)
     if assistant.on_speech then assistant.on_speech(answer_event) end
 
-    if assistant.on_alert then
-        local ALERTS_KEPT = 3
-        local held, waiting = {}, false
-        local function speak_alert(chat_id, msg)
-            turn_generation = turn_generation + 1
-            streaming_speech, streamed_text = false, false
-            send({cmd = "speech_start", generation = turn_generation, conversation = (chat_id and chat_id ~= "") and chat_id or conversation})
-            send({cmd = "speech_end", generation = turn_generation, text = msg})
-        end
-        local function hushed() return fact.ai_voice_paused or fact.notices_dnd end
-        local function talking()
-            return fact.ai_speaking or fact.ai_voice_conversation or (assistant.streaming and assistant.streaming())
-        end
-        local function release()
-            waiting = false
-            if not id or hushed() then held = {}; return end
-            if talking() then
-                waiting = true
-                after(1000, release)
-                return
-            end
-            local alert = table.remove(held, 1)
-            if alert then speak_alert(alert.chat, alert.text) end
-            if #held > 0 then
-                waiting = true
-                after(1000, release)
-            end
-        end
-        assistant.on_alert(function(chat_id, msg, speak)
-            if not speak or not id or not msg or msg == "" then return end
-            if hushed() then return end
-            if talking() or #held > 0 then
-                if #held >= ALERTS_KEPT then table.remove(held, 1) end
-                held[#held + 1] = {chat = chat_id, text = msg}
-                if not waiting then
-                    waiting = true
-                    after(1000, release)
-                end
-                return
-            end
-            speak_alert(chat_id, msg)
-        end)
-    end
-
     -- Home's answer to a followed turn waits for the floor, then speaks once if its turn is still current.
     release_follow = function()
         local item = follow_pending
@@ -732,8 +779,9 @@ return function(assistant, puppet, flight, service_executable)
         task_speech.tick(true, hearing or (assistant.streaming and assistant.streaming())
             or (fact.ai_speaking and event.kind ~= "done" and event.kind ~= "failed"))
     end)
-    on("assistant_hush", function() task_speech.interrupt(); voice_return.interrupt(); turn_generation = turn_generation + 1; send({cmd = "hush"}) end)
+    on("assistant_hush", function() cancel_alerts(); task_speech.interrupt(); voice_return.interrupt(); turn_generation = turn_generation + 1; send({cmd = "hush"}) end)
     on("assistant_dragon", function()
+        cancel_warmup()
         task_speech.interrupt()
         voice_return.interrupt()
         if not fact.ai_dragon_open then return end
@@ -743,6 +791,7 @@ return function(assistant, puppet, flight, service_executable)
     -- Right-clicking her ends the summon the way the conversation ending does, but at once:
     -- the service stops hearing and speaking, and she leaves without lingering.
     on("assistant_dismiss", function()
+        cancel_alerts()
         if not fact.ai_dragon_open or (puppet.turn and puppet.turn.playing()) then return end
         retire_acks()
         notice_reply = nil
@@ -786,6 +835,7 @@ return function(assistant, puppet, flight, service_executable)
             tostring(value("assistant.orca_voice_chat", "foreground")), tostring(value("assistant.orca_offline", "error")),
         }, "|")
         if backend_signature and backend_signature ~= backend then
+            cancel_alerts()
             retire_acks()
             task_speech.interrupt()
             turn_generation = turn_generation + 1
@@ -877,6 +927,11 @@ return function(assistant, puppet, flight, service_executable)
     return {
         configure = configure,
         running = function() return id ~= nil end,
-        hush = function() task_speech.interrupt(); send({cmd = "hush"}) end,
+        hush = function() cancel_alerts(); task_speech.interrupt(); send({cmd = "hush"}) end,
+        dnd = function()
+            cancel_alerts()
+            if alert_speech == turn_generation then send({cmd = "hush"}); linger() end
+            alert_speech = nil
+        end,
     }
 end

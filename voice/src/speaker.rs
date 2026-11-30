@@ -28,6 +28,7 @@ struct Job {
     id: u64,
     generation: Value,
     conversation: Value,
+    profile: SpeechProfile,
     buffer: Mutex<SpeechBuffer>,
 }
 
@@ -167,9 +168,30 @@ pub fn echo_cancel(devices: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A prepared alert uses the worker that reported ready, or the low profile immediately.
+#[derive(Clone, Copy, Debug)]
+pub enum SpeechProfile {
+    Interactive,
+    Prepared(Option<u64>),
+}
+
+impl SpeechProfile {
+    fn high(
+        self,
+        profiles: &Profiles,
+        stale: &dyn Fn() -> bool,
+    ) -> Option<(u64, Arc<dyn HighVoice>)> {
+        match self {
+            Self::Interactive => profiles.high_soon(stale),
+            Self::Prepared(Some(expected)) => profiles.high().filter(|(id, _)| *id == expected),
+            Self::Prepared(None) => None,
+        }
+    }
+}
+
 /// What the voice state machine asks of the speaker.
 pub trait Speech {
-    fn start(&self, conversation: Value, generation: Value) -> u64;
+    fn start(&self, conversation: Value, generation: Value, profile: SpeechProfile) -> u64;
     fn feed(&self, id: u64, text: &str, final_part: bool);
     fn hush(&self);
     fn pause(&self);
@@ -186,8 +208,8 @@ pub trait Speech {
 }
 
 impl Speech for Control {
-    fn start(&self, conversation: Value, generation: Value) -> u64 {
-        Control::start(self, conversation, generation)
+    fn start(&self, conversation: Value, generation: Value, profile: SpeechProfile) -> u64 {
+        Self::start(self, conversation, generation, profile)
     }
 
     fn feed(&self, id: u64, text: &str, final_part: bool) {
@@ -345,7 +367,7 @@ impl Control {
         true
     }
 
-    pub fn start(&self, conversation: Value, generation: Value) -> u64 {
+    pub fn start(&self, conversation: Value, generation: Value, profile: SpeechProfile) -> u64 {
         self.hush();
         let mut state = lock(&self.state.0);
         let id = state.generation;
@@ -353,6 +375,7 @@ impl Control {
             id,
             generation,
             conversation,
+            profile,
             buffer: Mutex::new(SpeechBuffer::default()),
         });
         state.completed.clear();
@@ -824,7 +847,7 @@ impl Control {
         use std::sync::atomic::Ordering;
         let mut voices = Voices {
             low: engine,
-            high: self.profiles.high_soon(&|| self.stale(job.id)),
+            high: job.profile.high(&self.profiles, &|| self.stale(job.id)),
         };
         let profile_key = |voices: &Voices<'_>| {
             voices
@@ -1176,7 +1199,11 @@ mod tests {
         lock(&speaker.state.0)
             .completed
             .push("Old completed reply.".into());
-        let id = speaker.start(json!("new-conversation"), json!(2));
+        let id = speaker.start(
+            json!("new-conversation"),
+            json!(2),
+            SpeechProfile::Interactive,
+        );
         speaker.feed(id, "New reply awaiting synthesis.", true);
         let evidence = speaker.spoken();
         assert!(!evidence.contains("Old"), "{evidence}");
@@ -1188,7 +1215,7 @@ mod tests {
     fn pause_and_resume_report_the_paused_answer() {
         capture();
         let speaker = control(Profiles::default());
-        let id = speaker.start(json!("c1"), json!(41));
+        let id = speaker.start(json!("c1"), json!(41), SpeechProfile::Interactive);
         assert_eq!(id, 1);
         lock(&speaker.state.0).speaking = true;
         captured();
@@ -1240,6 +1267,15 @@ mod tests {
     }
 
     #[test]
+    fn a_prepared_alert_selects_only_the_ready_worker_it_was_given() {
+        let profiles = Profiles::loaded(Arc::new(Scripted(Mutex::new(vec![]))));
+        let high = |profile: SpeechProfile| profile.high(&profiles, &|| false).map(|(id, _)| id);
+        assert_eq!(high(SpeechProfile::Prepared(Some(1))), Some(1));
+        assert_eq!(high(SpeechProfile::Prepared(Some(2))), None);
+        assert_eq!(high(SpeechProfile::Prepared(None)), None);
+    }
+
+    #[test]
     fn high_speech_falls_back_per_sentence_and_drops_a_broken_worker() {
         let high = Arc::new(Scripted(Mutex::new(vec![
             Ok(Some((vec![0.5; 2400], 24000))),
@@ -1248,7 +1284,7 @@ mod tests {
             Err(HighError::Broken("exited".into())),
         ])));
         let speaker = control(Profiles::loaded(high.clone()));
-        let id = speaker.start(json!("c1"), json!(1));
+        let id = speaker.start(json!("c1"), json!(1), SpeechProfile::Interactive);
         let job = lock(&speaker.state.0).active.clone().unwrap();
         assert_eq!(job.id, id);
         let mut low = Engine::Espeak;
@@ -1296,7 +1332,7 @@ mod tests {
         );
 
         let speaker = control(Profiles::loaded(high));
-        let id = speaker.start(json!("c1"), json!(2));
+        let id = speaker.start(json!("c1"), json!(2), SpeechProfile::Interactive);
         let job = lock(&speaker.state.0).active.clone().unwrap();
         speaker.hush();
         assert!(speaker.stale(id));

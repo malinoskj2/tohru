@@ -449,7 +449,11 @@ impl Pending {
     }
 
     /// Waits through the scheduler queue and the model load for the worker's hello.
-    pub(super) fn wait(mut self, cancelled: &AtomicBool) -> Result<Running, String> {
+    pub(super) fn wait(
+        mut self,
+        cancelled: &AtomicBool,
+        connected: &AtomicBool,
+    ) -> Result<Running, String> {
         let deadline = Instant::now() + self.queue_timeout + LOAD_ALLOWANCE;
         let stream = loop {
             if cancelled.load(Ordering::Relaxed) {
@@ -471,6 +475,8 @@ impl Pending {
             }
             thread::sleep(POLL);
         };
+        connected.store(true, Ordering::Release);
+        let deadline = deadline.min(Instant::now() + LOAD_ALLOWANCE);
         let hello = (|| -> Result<Value, WireError> {
             stream.set_nonblocking(false)?;
             let mut reader = &stream;
@@ -629,7 +635,7 @@ mod tests {
         let running = stage
             .start(true)
             .unwrap()
-            .wait(&AtomicBool::new(false))
+            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
             .unwrap();
         let args = stage.args();
         assert_eq!(
@@ -728,7 +734,7 @@ mod tests {
             launcher: Path::new("gpu-run"),
         })
         .unwrap()
-        .wait(&AtomicBool::new(false))
+        .wait(&AtomicBool::new(false), &AtomicBool::new(false))
         .unwrap();
         eprintln!("budget {budget_mib} MiB, loaded in {:?}", started.elapsed());
 
@@ -773,7 +779,7 @@ mod tests {
         let error = queued
             .start(false)
             .unwrap()
-            .wait(&AtomicBool::new(false))
+            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
             .err()
             .unwrap();
         assert!(error.contains("exited with exit status: 1"), "{error}");
@@ -784,7 +790,7 @@ mod tests {
         let error = no_cuda
             .start(false)
             .unwrap()
-            .wait(&AtomicBool::new(false))
+            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
             .err()
             .unwrap();
         assert!(error.contains("torch reports no CUDA device"), "{error}");
@@ -800,7 +806,7 @@ mod tests {
             stage
                 .start(false)
                 .unwrap()
-                .wait(&AtomicBool::new(true))
+                .wait(&AtomicBool::new(true), &AtomicBool::new(false))
                 .err()
                 .as_deref(),
             Some("cancelled")

@@ -345,7 +345,7 @@ fn message(entries: &[&Value], home_chat: &str) -> String {
         format!(
             "[Sent automatically by the Tohru desktop's Needs-you watcher, not typed by your owner. {moved} to Needs you. \
 Tell your owner what {each} and what is being asked, in plain spoken sentences (one or two per item), by running exactly one \
-`tohru assistant alert --chat {home_chat} --speak \"<summary>\"`, then reply here with the same summary. \
+`tohru assistant alert --chat {home_chat} --speak --needs-you \"<summary>\"`, then reply here with the same summary. \
 Don't answer the questions, change the items or start other work.]"
         ),
     ];

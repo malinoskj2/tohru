@@ -369,6 +369,13 @@ class Cli(unittest.TestCase):
         self.assertEqual(json.loads(quiet.stdout), [
             "--say", "tohru", "text ai_alert_chat ", "text ai_alert_text Ready", "emit assistant_alert 0",
         ])
+        needs_you = self.invoke("assistant", "alert", "--chat", uuid, "--speak", "--needs-you", "Can you review the result?",
+                                TOHRU_NOTIFY_CMD=str(notifier))
+        self.assertEqual(needs_you.returncode, 0, needs_you.stderr)
+        self.assertEqual(json.loads(needs_you.stdout), [
+            "--say", "tohru", f"text ai_alert_chat {uuid}", "text ai_alert_text Can you review the result?", "emit assistant_alert 2",
+        ])
+        self.assertEqual(self.invoke("assistant", "alert", "--needs-you", "Review this").returncode, 2)
         for bad in (("alert",), ("alert", "--chat", "../x", "hi"), ("alert", "--bogus", "hi"), ("alert", "line1\nline2")):
             self.assertEqual(self.invoke("assistant", *bad).returncode, 2, bad)
 

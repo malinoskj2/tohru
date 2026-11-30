@@ -38,7 +38,7 @@ Usage: tohru panel toggle|open sound|calendar|network|media|bluetooth|wallpaper|
                                                see docs/configuration.md)
        tohru config set bar.preferred_output OUTPUT   ('' for every output)
        tohru assistant open|close|toggle | show [ID]   (show opens a chat; ID defaults to $TOHRU_CONVERSATION)
-       tohru assistant alert [--chat ID] [--speak] [--title TITLE] MESSAGE
+       tohru assistant alert [--chat ID] [--speak [--needs-you]] [--title TITLE] MESSAGE
        tohru assistant orca init [--bot NAME] [--no-migrate] [--force-soul]
        tohru assistant memory list [--json] | memory forget ID | memory clear
        tohru assistant export [FILE]   (the whole assistant state as versioned JSON; stdout without FILE; files are 0600)
@@ -359,11 +359,13 @@ case ${1:-help} in
                 shift 2
                 chat_id=
                 speak=0
+                needs_you=0
+                alert_usage='Usage: tohru assistant alert [--chat ID] [--speak [--needs-you]] [--title TITLE] MESSAGE'
                 title=Tohru
                 while [[ $# -gt 0 ]]; do
                     case $1 in
                         --chat)
-                            [[ $# -ge 2 ]] || fail 'Usage: tohru assistant alert [--chat ID] [--speak] [--title TITLE] MESSAGE'
+                            [[ $# -ge 2 ]] || fail "$alert_usage"
                             conv_id_ok "$2" || fail 'Invalid conversation ID'
                             chat_id=$2
                             shift 2
@@ -372,8 +374,12 @@ case ${1:-help} in
                             speak=1
                             shift
                             ;;
+                        --needs-you)
+                            needs_you=1
+                            shift
+                            ;;
                         --title)
-                            [[ $# -ge 2 ]] || fail 'Usage: tohru assistant alert [--chat ID] [--speak] [--title TITLE] MESSAGE'
+                            [[ $# -ge 2 ]] || fail "$alert_usage"
                             title=$2
                             shift 2
                             ;;
@@ -382,14 +388,18 @@ case ${1:-help} in
                             break
                             ;;
                         --*)
-                            fail 'Usage: tohru assistant alert [--chat ID] [--speak] [--title TITLE] MESSAGE'
+                            fail "$alert_usage"
                             ;;
                         *)
                             break
                             ;;
                     esac
                 done
-                [[ $# == 1 && -n $1 ]] || fail 'Usage: tohru assistant alert [--chat ID] [--speak] [--title TITLE] MESSAGE'
+                [[ $# == 1 && -n $1 ]] || fail "$alert_usage"
+                if [[ $needs_you == 1 ]]; then
+                    [[ $speak == 1 ]] || fail "$alert_usage"
+                    speak=2
+                fi
                 msg=$1
                 [[ $title != *[[:cntrl:]]* && ${#title} -le 128 ]] || fail 'Invalid alert title'
                 [[ $msg != *[[:cntrl:]]* && ${#msg} -le 1024 ]] || fail 'Invalid alert message'
@@ -425,7 +435,7 @@ case ${1:-help} in
                 [[ $# -ge 3 ]] || fail 'Usage: tohru assistant import FILE [--merge|--replace --yes] [--only history|memory|relationship]...'
                 exec "$helper" "${@:2}"
                 ;;
-            *) fail 'Usage: tohru assistant open|close|toggle | show [ID] | alert [--chat ID] [--speak] [--title TITLE] MESSAGE | orca init [--bot NAME] | memory list|forget ID|clear | export [FILE] | import FILE [--merge|--replace --yes] [--only SECTION]' ;;
+            *) fail 'Usage: tohru assistant open|close|toggle | show [ID] | alert [--chat ID] [--speak [--needs-you]] [--title TITLE] MESSAGE | orca init [--bot NAME] | memory list|forget ID|clear | export [FILE] | import FILE [--merge|--replace --yes] [--only SECTION]' ;;
         esac
         ;;
     settings-error)

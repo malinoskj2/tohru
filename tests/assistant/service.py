@@ -1417,7 +1417,7 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertEqual(send[send.index("--chat") + 1], self.HOME_UUID)
         body = json.loads(self.orca_state.read_text())["entries"][self.HOME_UUID][-1]["text"]
         self.assertIn("[tohru-desktop:needs-you]", body)
-        self.assertIn(f"tohru assistant alert --chat {self.HOME_UUID} --speak", body)
+        self.assertIn(f"tohru assistant alert --chat {self.HOME_UUID} --speak --needs-you", body)
         self.assertIn("Item #2 Item 2", body)
         self.assertIn("Context: The reviewer is out.", body)
         self.assertIn("Asks: Ship it?", body)

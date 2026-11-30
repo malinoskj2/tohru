@@ -11,7 +11,7 @@ mod worker;
 use crate::protocol::{emit, log};
 pub use config::{LowPrecision, ProfileConfig};
 pub use selector::Active;
-use selector::{Core, Event, Loading, Machine, Published};
+use selector::{Core, Event, Loading, Machine, Presence, Published};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -111,8 +111,29 @@ impl Profiles {
         }
     }
 
-    pub fn presence(&self, visible: bool) {
-        self.send(Event::Presence(visible));
+    pub fn presence(&self, visible: bool, load_high: bool) {
+        let presence = if !visible {
+            Presence::Hidden
+        } else if load_high {
+            Presence::Visible
+        } else {
+            Presence::PreparedAlert
+        };
+        self.send(Event::Presence(presence));
+    }
+
+    pub fn prepare_alert(&self, token: u64) {
+        if self
+            .events
+            .as_ref()
+            .is_none_or(|events| events.send(Event::Prepare(token)).is_err())
+        {
+            prepared(token, None);
+        }
+    }
+
+    pub fn cancel_alert(&self, token: u64) {
+        self.send(Event::CancelPreparation(token));
     }
 
     /// Starts loading as a voice turn begins, ahead of the show it causes.
@@ -162,7 +183,7 @@ impl Profiles {
             *published = None;
         }
         drop(published);
-        self.send(Event::Failed(Some(id), reason));
+        self.send(Event::Failed(id, reason));
     }
 
     #[cfg(test)]
@@ -198,6 +219,10 @@ impl Profiles {
         });
         profiles
     }
+}
+
+fn prepared(token: u64, worker: Option<u64>) {
+    emit(json!({"event":"alert_prepared","token":token,"worker":worker}));
 }
 
 #[cfg(test)]

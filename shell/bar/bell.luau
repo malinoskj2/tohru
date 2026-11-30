@@ -1,6 +1,6 @@
 -- The notification daemon owns unread and Do Not Disturb; the bar shows what it reports.
 -- The bar tells it where to stack (notifications.position) and when its popups cover the top right.
-return function(on_center_open)
+return function(on_center_open, on_dnd)
     local position, cover, palette_id = nil, 0, nil
     local function ask(request)
         pcall(sys.call, "say", "tohru-notifications", "emit " .. request)
@@ -9,6 +9,7 @@ return function(on_center_open)
         state = math.floor(tonumber(state) or 0)
         fact.notices_unread = state % 2 == 1
         fact.notices_dnd = state >= 2
+        if fact.notices_dnd and on_dnd then on_dnd() end
     end)
     on("notices_center_state", function(open)
         local is_open = math.floor(tonumber(open) or 0) == 1

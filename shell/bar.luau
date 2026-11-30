@@ -7,10 +7,11 @@ local workspace = require("bar/workspace")(make_rail(0), function() if flight th
     if flight then flight.outputs(names) end
 end)
 local close_panels
-local bell = require("bar/bell")(function() if close_panels then close_panels("notifications") end end)
+local assistant, voice, needs_you
+local bell = require("bar/bell")(function() if close_panels then close_panels("notifications") end end,
+    function() if voice then voice.dnd() end end)
 local PALETTE_INDEX = {mocha=0, macchiato=1, rose_pine=2, nord=3, gruvbox=4, tokyo_night=5, dracula=6, everforest=7}
 local last_palette = nil
-local assistant, voice, needs_you
 local function publish(settings)
     fact.bar_mooncoil = settings["bar.mooncoil"].value
     fact.mooncoil = settings["bar.mooncoil"].value

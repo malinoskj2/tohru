@@ -13,8 +13,11 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, Sender},
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// Time for the bar to consume a ready result and report the dragon visible.
+const REVEAL_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Active {
@@ -39,7 +42,11 @@ pub(super) trait Loaded: Send {
 /// A reservation that was requested and is queued or loading.
 pub(super) trait Launch: Send {
     fn budget_mib(&self) -> u64;
-    fn wait(self: Box<Self>, cancelled: &AtomicBool) -> Result<Box<dyn Loaded>, String>;
+    fn wait(
+        self: Box<Self>,
+        cancelled: &AtomicBool,
+        connected: &AtomicBool,
+    ) -> Result<Box<dyn Loaded>, String>;
 }
 
 /// What the selector needs from the machine: GPU telemetry, the model catalog and `gpu-run`.
@@ -71,8 +78,12 @@ impl Launch for Pending {
         Pending::budget_mib(self)
     }
 
-    fn wait(self: Box<Self>, cancelled: &AtomicBool) -> Result<Box<dyn Loaded>, String> {
-        Pending::wait(*self, cancelled).map(|running| Box::new(running) as Box<dyn Loaded>)
+    fn wait(
+        self: Box<Self>,
+        cancelled: &AtomicBool,
+        connected: &AtomicBool,
+    ) -> Result<Box<dyn Loaded>, String> {
+        Self::wait(*self, cancelled, connected).map(|running| Box::new(running) as Box<dyn Loaded>)
     }
 }
 
@@ -117,12 +128,27 @@ impl Backend for Machine {
 }
 
 pub(super) enum Event {
-    Presence(bool),
+    Presence(Presence),
     /// A voice turn began; the controller is about to show her.
     Wake,
+    Prepare(u64),
+    CancelPreparation(u64),
     Ready(u64, Box<dyn Loaded>),
-    Failed(Option<u64>, String),
+    Failed(u64, String),
     Shutdown,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Presence {
+    Hidden,
+    Visible,
+    PreparedAlert,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Queue,
+    Immediate,
 }
 
 /// Tells the desktop which profile now answers, and why.
@@ -136,8 +162,20 @@ pub(super) type Loading = Arc<Mutex<Option<Instant>>>;
 
 enum Worker {
     Idle,
-    Starting { id: u64, cancel: Arc<AtomicBool> },
-    Ready { id: u64, _loaded: Box<dyn Loaded> },
+    Starting {
+        id: u64,
+        cancel: Arc<AtomicBool>,
+        connected: Arc<AtomicBool>,
+        admission: Admission,
+    },
+    Ready {
+        id: u64,
+        _loaded: Box<dyn Loaded>,
+    },
+    Stopping {
+        id: u64,
+        reload: bool,
+    },
 }
 
 pub(super) struct Core<B: Backend> {
@@ -152,6 +190,7 @@ pub(super) struct Core<B: Backend> {
     next_id: u64,
     visible: bool,
     unload_at: Option<Instant>,
+    preparation: Option<u64>,
 }
 
 impl<B: Backend> Core<B> {
@@ -176,6 +215,7 @@ impl<B: Backend> Core<B> {
             next_id: 1,
             visible: false,
             unload_at: None,
+            preparation: None,
         }
     }
 
@@ -186,7 +226,9 @@ impl<B: Backend> Core<B> {
     fn current(&self) -> Option<u64> {
         match self.worker {
             Worker::Idle => None,
-            Worker::Starting { id, .. } | Worker::Ready { id, .. } => Some(id),
+            Worker::Starting { id, .. }
+            | Worker::Ready { id, .. }
+            | Worker::Stopping { id, .. } => Some(id),
         }
     }
 
@@ -207,9 +249,23 @@ impl<B: Backend> Core<B> {
     /// Returns false once the selector has shut down.
     pub(super) fn handle(&mut self, event: Event) -> bool {
         match event {
-            Event::Presence(visible) => self.presence(visible),
+            Event::Presence(presence) => self.presence(presence),
             Event::Wake => self.wake(),
+            Event::Prepare(token) => self.prepare(token),
+            Event::CancelPreparation(token) => {
+                if self.preparation == Some(token) {
+                    self.preparation = None;
+                    if !self.visible {
+                        self.unload_at = Some(Instant::now() + self.config.unload_after);
+                    }
+                }
+            }
             Event::Ready(id, loaded) => {
+                if matches!(self.worker, Worker::Stopping { id: stopping, .. } if stopping == id) {
+                    drop(loaded);
+                    self.stopped(id);
+                    return true;
+                }
                 if self.current() != Some(id) {
                     return true;
                 }
@@ -221,12 +277,14 @@ impl<B: Backend> Core<B> {
                 };
                 log("voice profile: high loaded; new answers use it");
                 (self.notify)(Active::High, "loaded");
+                self.prepared(Some(id));
             }
             Event::Failed(id, reason) => {
-                if id.is_some() && id != self.current() {
+                if self.stopped(id) || self.current() != Some(id) {
                     return true;
                 }
-                self.stop();
+                drop(self.take_worker());
+                self.prepared(None);
                 log(&format!("voice profile: falling back to low; {reason}"));
                 (self.notify)(Active::Low, &reason);
             }
@@ -249,16 +307,20 @@ impl<B: Backend> Core<B> {
         }
     }
 
-    fn presence(&mut self, visible: bool) {
-        self.visible = visible;
+    fn presence(&mut self, presence: Presence) {
+        self.visible = presence != Presence::Hidden;
         self.unload_at = None;
-        if visible {
-            if self.current().is_none() {
-                self.consider();
+        if let Worker::Stopping { reload, .. } = &mut self.worker {
+            *reload = presence == Presence::Visible;
+            return;
+        }
+        if self.visible {
+            if presence == Presence::Visible && self.current().is_none() {
+                self.consider(Admission::Queue);
             }
             return;
         }
-        if self.current().is_none() {
+        if self.current().is_none() || self.preparation.is_some() {
             return;
         }
         if self.config.unload_after.is_zero() {
@@ -271,16 +333,52 @@ impl<B: Backend> Core<B> {
     /// Loads ahead of the show that follows a wake, and still releases it after the grace if
     /// that show never comes.
     fn wake(&mut self) {
+        if let Worker::Stopping { reload, .. } = &mut self.worker {
+            *reload = true;
+            return;
+        }
         if self.current().is_some() {
             return;
         }
-        self.consider();
+        self.consider(Admission::Queue);
         if !self.visible && self.current().is_some() {
             self.unload_at = Some(Instant::now() + self.config.unload_after);
         }
     }
 
-    fn consider(&mut self) {
+    fn prepare(&mut self, token: u64) {
+        self.preparation = Some(token);
+        match &self.worker {
+            Worker::Ready { id, .. } => self.prepared(Some(*id)),
+            Worker::Starting {
+                connected,
+                admission,
+                ..
+            } if *admission == Admission::Immediate || connected.load(Ordering::Acquire) => {
+                self.unload_at = None;
+            }
+            Worker::Starting { .. } | Worker::Stopping { .. } => self.prepared(None),
+            Worker::Idle => {
+                self.consider(Admission::Immediate);
+                if self.current().is_none() {
+                    self.prepared(None);
+                } else {
+                    self.unload_at = None;
+                }
+            }
+        }
+    }
+
+    fn prepared(&mut self, worker: Option<u64>) {
+        if let Some(token) = self.preparation.take() {
+            if worker.is_some() && !self.visible {
+                self.unload_at = Some(Instant::now() + self.config.unload_after.max(REVEAL_GRACE));
+            }
+            super::prepared(token, worker);
+        }
+    }
+
+    fn consider(&mut self, admission: Admission) {
         let threshold = self.config.threshold_percent;
         let usage = match self.backend.usage() {
             Ok(usage) => usage,
@@ -322,10 +420,11 @@ impl<B: Backend> Core<B> {
             .high
             .vram_mib
             .unwrap_or_else(|| catalog::estimate_vram_mib(&models, self.high.precision));
-        let launch = match self
-            .backend
-            .launch(&self.config, &self.high, &models, budget)
-        {
+        let mut config = self.config.clone();
+        if admission == Admission::Immediate {
+            config.queue_timeout = Duration::ZERO;
+        }
+        let launch = match self.backend.launch(&config, &self.high, &models, budget) {
             Ok(launch) => launch,
             Err(error) => {
                 log(&format!(
@@ -338,6 +437,7 @@ impl<B: Backend> Core<B> {
         let id = self.next_id;
         self.next_id += 1;
         let cancel = Arc::new(AtomicBool::new(false));
+        let connected = Arc::new(AtomicBool::new(false));
         log(&format!(
             "voice profile: GPU VRAM {percent:.0}% used ({committed}/{total} MiB) is under {threshold}%; requesting a {} MiB reservation for {}; answering with low until it is ready",
             launch.budget_mib(),
@@ -346,30 +446,58 @@ impl<B: Backend> Core<B> {
         self.worker = Worker::Starting {
             id,
             cancel: cancel.clone(),
+            connected: connected.clone(),
+            admission,
         };
         self.mark_loading(Some(Instant::now()));
         let events = self.events.clone();
         thread::spawn(move || {
-            let event = match launch.wait(&cancel) {
+            let event = match launch.wait(&cancel, &connected) {
                 Ok(loaded) => Event::Ready(id, loaded),
-                Err(reason) => Event::Failed(Some(id), reason),
+                Err(reason) => Event::Failed(id, reason),
             };
             let _ = events.send(event);
         });
     }
 
-    /// True when a reservation was held or requested.
-    fn stop(&mut self) -> bool {
+    fn take_worker(&mut self) -> Worker {
         self.publish(None);
         self.mark_loading(None);
-        match std::mem::replace(&mut self.worker, Worker::Idle) {
-            Worker::Idle => false,
-            Worker::Starting { cancel, .. } => {
+        std::mem::replace(&mut self.worker, Worker::Idle)
+    }
+
+    /// True when a reservation was held or requested.
+    fn stop(&mut self) -> bool {
+        if matches!(self.worker, Worker::Stopping { .. }) {
+            return false;
+        }
+        match self.take_worker() {
+            Worker::Idle | Worker::Stopping { .. } => false,
+            Worker::Starting { id, cancel, .. } => {
                 cancel.store(true, Ordering::Relaxed);
+                self.worker = Worker::Stopping { id, reload: false };
                 true
             }
             Worker::Ready { .. } => true,
         }
+    }
+
+    fn stopped(&mut self, id: u64) -> bool {
+        let Worker::Stopping {
+            id: stopping,
+            reload,
+        } = self.worker
+        else {
+            return false;
+        };
+        if id != stopping {
+            return false;
+        }
+        self.worker = Worker::Idle;
+        if reload {
+            self.wake();
+        }
+        true
     }
 
     fn unload(&mut self, reason: &str) {
@@ -419,6 +547,7 @@ mod tests {
     #[derive(Default)]
     struct Record {
         launched: Vec<u64>,
+        queue_timeouts: Vec<Duration>,
         stopped: usize,
         notices: Vec<(Active, String)>,
     }
@@ -468,7 +597,11 @@ mod tests {
             self.0
         }
 
-        fn wait(self: Box<Self>, _: &AtomicBool) -> Result<Box<dyn Loaded>, String> {
+        fn wait(
+            self: Box<Self>,
+            _: &AtomicBool,
+            _: &AtomicBool,
+        ) -> Result<Box<dyn Loaded>, String> {
             let Self(_, outcome, record) = *self;
             outcome.map(|()| Box::new(FakeLoaded(record)) as Box<dyn Loaded>)
         }
@@ -511,12 +644,14 @@ mod tests {
 
         fn launch(
             &mut self,
-            _: &ProfileConfig,
+            config: &ProfileConfig,
             _: &HighProfile,
             _: &Models,
             budget: u64,
         ) -> std::io::Result<Box<dyn Launch>> {
-            self.record.lock().unwrap().launched.push(budget);
+            let mut record = self.record.lock().unwrap();
+            record.launched.push(budget);
+            record.queue_timeouts.push(config.queue_timeout);
             Ok(Box::new(FakeLaunch(
                 budget,
                 self.outcome.clone(),
@@ -609,16 +744,117 @@ mod tests {
     }
 
     #[test]
+    fn proactive_prepare_uses_one_immediate_reservation_and_waits_for_ready() {
+        use crate::protocol::{capture, captured};
+        capture();
+        let mut harness = Harness::new(0, json!({"vram_mib":9000}), |_| {});
+        harness.core.handle(Event::Prepare(2));
+        assert_eq!(harness.launched(), vec![9000]);
+        assert_eq!(
+            harness.record.lock().unwrap().queue_timeouts,
+            [Duration::ZERO]
+        );
+        assert!(captured().is_empty());
+        assert_eq!(harness.active(), Active::Low);
+        assert!(harness.core.unload_at().is_none());
+
+        harness.settle();
+        assert_eq!(
+            captured(),
+            [json!({"event":"alert_prepared","token":2,"worker":1})]
+        );
+        assert!(harness.core.unload_at().is_some());
+        harness
+            .core
+            .handle(Event::Presence(Presence::PreparedAlert));
+        assert_eq!(harness.published.lock().unwrap().as_ref().unwrap().0, 1);
+        assert_eq!(harness.launched(), vec![9000]);
+        assert!(harness.core.unload_at().is_none());
+    }
+
+    #[test]
+    fn proactive_prepare_falls_back_without_retrying_on_reveal() {
+        use crate::protocol::{capture, captured};
+        capture();
+        let mut harness = Harness::new(0, json!({}), |fake| {
+            fake.outcome = Err("scheduler declined immediate admission".into());
+        });
+        harness.core.handle(Event::Prepare(3));
+        harness.settle();
+        assert_eq!(
+            captured(),
+            [json!({"event":"alert_prepared","token":3,"worker":null})]
+        );
+        harness
+            .core
+            .handle(Event::Presence(Presence::PreparedAlert));
+        assert_eq!(harness.launched().len(), 1);
+        assert_eq!(harness.active(), Active::Low);
+        harness.core.backend.outcome = Ok(());
+        harness.core.handle(Event::Wake);
+        harness.settle();
+        assert_eq!(harness.launched().len(), 2);
+        assert_eq!(harness.active(), Active::High);
+    }
+
+    #[test]
+    fn proactive_prepare_skips_a_normal_queue_but_joins_a_connected_worker() {
+        use crate::protocol::{capture, captured};
+        capture();
+        let mut harness = Harness::new(0, json!({}), |_| {});
+        harness.core.handle(Event::Wake);
+        assert_eq!(
+            harness.record.lock().unwrap().queue_timeouts,
+            [ProfileConfig::default().queue_timeout]
+        );
+        harness.core.handle(Event::Prepare(4));
+        assert_eq!(
+            captured(),
+            [json!({"event":"alert_prepared","token":4,"worker":null})]
+        );
+        let Worker::Starting { connected, .. } = &harness.core.worker else {
+            panic!("expected a starting worker")
+        };
+        connected.store(true, Ordering::Release);
+        harness.core.handle(Event::Prepare(5));
+        assert!(captured().is_empty());
+        harness.settle();
+        assert_eq!(
+            captured(),
+            [json!({"event":"alert_prepared","token":5,"worker":1})]
+        );
+        assert_eq!(harness.launched().len(), 1);
+    }
+
+    #[test]
+    fn cancelling_a_warmup_drains_the_old_reservation_before_an_interactive_restart() {
+        use crate::protocol::{capture, captured};
+        capture();
+        let mut harness = Harness::new(0, json!({}), |_| {});
+        harness.core.handle(Event::Prepare(6));
+        harness.core.handle(Event::CancelPreparation(6));
+        harness.core.expire(Instant::now());
+        harness.core.handle(Event::Presence(Presence::Visible));
+        assert_eq!(harness.launched().len(), 1);
+        harness.settle();
+        assert_eq!(harness.stopped(), 1);
+        assert_eq!(harness.launched().len(), 2);
+        harness.settle();
+        assert_eq!(harness.active(), Active::High);
+        assert!(captured().is_empty());
+    }
+
+    #[test]
     fn under_threshold_requests_a_reservation_and_switches_when_loaded() {
         let mut harness = Harness::new(30, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert_eq!(harness.launched(), vec![7168]);
         assert_eq!(
             harness.active(),
             Active::Low,
             "low answers while the high profile queues or loads"
         );
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert_eq!(
             harness.launched().len(),
             1,
@@ -637,7 +873,7 @@ mod tests {
     #[test]
     fn at_or_over_threshold_unready_models_and_missing_scheduler_stay_low() {
         let mut busy = Harness::new(30, json!({}), |f| f.status = status(16000, json!([]), 0));
-        busy.core.handle(Event::Presence(true));
+        busy.core.handle(Event::Presence(Presence::Visible));
         assert!(busy.launched().is_empty());
 
         let mut unready = Harness::new(30, json!({}), |f| {
@@ -646,7 +882,7 @@ mod tests {
                 "readiness is missing".into(),
             )]))
         });
-        unready.core.handle(Event::Presence(true));
+        unready.core.handle(Event::Presence(Presence::Visible));
         assert_eq!(
             unready.last_notice(),
             Some((Active::Low, "models not ready: voice-tts".into()))
@@ -655,9 +891,9 @@ mod tests {
         let mut blind = Harness::new(30, json!({}), |f| {
             f.status["telemetry_error"] = "socket missing".into()
         });
-        blind.core.handle(Event::Presence(true));
+        blind.core.handle(Event::Presence(Presence::Visible));
         let mut unscheduled = Harness::new(30, json!({}), |f| f.scheduler = false);
-        unscheduled.core.handle(Event::Presence(true));
+        unscheduled.core.handle(Event::Presence(Presence::Visible));
         assert!(
             unready.launched().is_empty()
                 && blind.launched().is_empty()
@@ -668,21 +904,21 @@ mod tests {
     #[test]
     fn explicit_budget_overrides_the_estimate() {
         let mut harness = Harness::new(30, json!({"vram_mib":9000}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert_eq!(harness.launched(), vec![9000]);
     }
 
     #[test]
     fn hidden_unloads_after_the_grace_and_releases_the_reservation() {
         let mut harness = Harness::new(30, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         harness.settle();
-        harness.core.handle(Event::Presence(false));
+        harness.core.handle(Event::Presence(Presence::Hidden));
         let at = harness.core.unload_at().unwrap();
         assert!(at > Instant::now() + Duration::from_secs(29));
         harness.core.expire(at - Duration::from_secs(1));
         assert_eq!(harness.stopped(), 0);
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert!(
             harness.core.unload_at().is_none(),
             "coming back cancels the unload"
@@ -693,7 +929,7 @@ mod tests {
             0,
             "an expired deadline that was cancelled is ignored"
         );
-        harness.core.handle(Event::Presence(false));
+        harness.core.handle(Event::Presence(Presence::Hidden));
         harness
             .core
             .expire(Instant::now() + Duration::from_secs(31));
@@ -702,7 +938,7 @@ mod tests {
             harness.last_notice(),
             Some((Active::Low, "Tohru has been hidden for 30 s".into()))
         );
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert_eq!(
             harness.launched().len(),
             2,
@@ -719,7 +955,7 @@ mod tests {
             harness.core.unload_at().is_some(),
             "a wake that is never shown still releases"
         );
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         assert!(harness.core.unload_at().is_none());
         harness.settle();
         harness.core.handle(Event::Wake);
@@ -730,9 +966,9 @@ mod tests {
     #[test]
     fn zero_grace_unloads_at_once() {
         let mut harness = Harness::new(0, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         harness.settle();
-        harness.core.handle(Event::Presence(false));
+        harness.core.handle(Event::Presence(Presence::Hidden));
         assert_eq!(harness.stopped(), 1);
         assert!(harness.core.unload_at().is_none());
     }
@@ -742,21 +978,21 @@ mod tests {
         let mut failing = Harness::new(30, json!({}), |f| {
             f.outcome = Err("gpu-run or the worker exited with exit status: 1".into())
         });
-        failing.core.handle(Event::Presence(true));
+        failing.core.handle(Event::Presence(Presence::Visible));
         failing.settle();
         assert_eq!(failing.active(), Active::Low);
         assert!(failing.last_notice().unwrap().1.contains("exited"));
 
         let mut harness = Harness::new(30, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         harness.settle();
         harness.core.handle(Event::Failed(
-            Some(99),
+            99,
             "late failure from an older worker".into(),
         ));
         assert_eq!((harness.active(), harness.stopped()), (Active::High, 0));
         harness.core.handle(Event::Failed(
-            Some(1),
+            1,
             "the high-VRAM voice worker failed: exited".into(),
         ));
         assert_eq!((harness.active(), harness.stopped()), (Active::Low, 1));
@@ -765,8 +1001,8 @@ mod tests {
     #[test]
     fn a_late_ready_after_unload_releases_at_once() {
         let mut harness = Harness::new(0, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
-        harness.core.handle(Event::Presence(false));
+        harness.core.handle(Event::Presence(Presence::Visible));
+        harness.core.handle(Event::Presence(Presence::Hidden));
         assert!(harness.loading.lock().unwrap().is_none());
         harness.settle();
         assert_eq!((harness.active(), harness.stopped()), (Active::Low, 1));
@@ -775,7 +1011,7 @@ mod tests {
     #[test]
     fn shutdown_releases_the_reservation_and_the_thread_never_blocks_callers() {
         let mut harness = Harness::new(30, json!({}), |_| {});
-        harness.core.handle(Event::Presence(true));
+        harness.core.handle(Event::Presence(Presence::Visible));
         harness.settle();
         assert!(!harness.core.handle(Event::Shutdown));
         assert_eq!(harness.stopped(), 1);
@@ -797,7 +1033,7 @@ mod tests {
             Box::new(|_, _| {}),
         );
         let thread = thread::spawn(move || run(core, events));
-        sender.send(Event::Presence(true)).unwrap();
+        sender.send(Event::Presence(Presence::Visible)).unwrap();
         sender.send(Event::Shutdown).unwrap();
         thread.join().unwrap();
         assert_eq!(record.lock().unwrap().launched.len(), 1);
