@@ -1,0 +1,119 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -45,7 +45,9 @@
+ glow = "0.17"
+ khronos-egl = { version = "6", features = ["dynamic"] }
+ smithay-client-toolkit = "0.21"
++wayland-backend = "0.3"
+ wayland-client = { version = "0.31", features = ["system"] }
++wayland-scanner = "0.31"
+ # The protocols every compositor understands: windows and desktops.
+ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -301,6 +301,8 @@
+ }
+
+ pub fn run_with(options: Vec<String>) {
++    #[cfg(unix)]
++    tohru_lock::retain_lock_flock();
+     let start_time = std::time::Instant::now();
+     let a = args(options);
+     // No terminal to be stopped on, for the programs it starts.
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1181,6 +1181,7 @@
+     drag_and_drop: Option<DataDeviceManagerState>,
+     data_device: Option<DataDevice>,
+     quit: bool,
++    recovery_lock: bool,
+     to_render: Sender<ToRender>,
+     qh: QueueHandle<State>,
+     /// The memory for the captures of what's behind, one per surface.
+@@ -1551,9 +1552,58 @@
+
+ static LOCKS: std::sync::OnceLock<Locks> = std::sync::OnceLock::new();
+
++mod lock_notify {
++    use wayland_client;
++    pub mod __interfaces {
++        wayland_scanner::generate_interfaces!("src/hyprland-lock-notify-v1.xml");
++    }
++    use self::__interfaces::*;
++    wayland_scanner::generate_client_code!("src/hyprland-lock-notify-v1.xml");
++}
++
++struct LockObservation;
++impl Dispatch2<lock_notify::hyprland_lock_notification_v1::HyprlandLockNotificationV1, State> for LockObservation {
++    fn event(&self, state: &mut State, _: &lock_notify::hyprland_lock_notification_v1::HyprlandLockNotificationV1,
++        event: lock_notify::hyprland_lock_notification_v1::Event, _: &Connection, _: &QueueHandle<State>) {
++        use lock_notify::hyprland_lock_notification_v1::Event;
++        state.recovery_lock = matches!(event, Event::Locked);
++    }
++}
++
++type LockFaceConfig = ((u32, u32), (f32, f32), Screens);
++
++struct RecoverLock {
++    which: usize,
++    face: LockFaceConfig,
++}
++
++impl Dispatch2<wayland_client::protocol::wl_callback::WlCallback, State> for RecoverLock {
++    fn event(&self, state: &mut State, _: &wayland_client::protocol::wl_callback::WlCallback,
++        _: wayland_client::protocol::wl_callback::Event, _: &Connection, _: &QueueHandle<State>) {
++        if state.recovery_lock {
++            lock_screen_now(self.which, Some(self.face.clone()));
++        } else {
++            println!("lock   · the compositor is already unlocked");
++            crate::quit_from_scene();
++        }
++    }
++}
++
+ /// `Some((bounds, origin, screens))` engages the lock of surface `which`; `None`
+ /// releases it. The render calls it, having already released what it painted before releasing it.
+-pub fn lock_screen(which: usize, what: Option<((u32, u32), (f32, f32), Screens)>) {
++pub fn lock_screen(which: usize, what: Option<LockFaceConfig>) {
++    if crate::tohru_lock::recovering() && let Some(face) = what {
++        let Some(c) = LOCKS.get() else { return };
++        // Process any queued unlock notification on the Wayland thread, then
++        // send the takeover request without waiting on the scene or renderer.
++        c.connection.display().sync(&c.qh, RecoverLock { which, face });
++        let _ = c.connection.flush();
++    } else {
++        lock_screen_now(which, what);
++    }
++}
++
++fn lock_screen_now(which: usize, what: Option<LockFaceConfig>) {
+     let Some(c) = LOCKS.get() else { return };
+     let mut engaged = c.engaged.lock().unwrap();
+     let Some((bounds, origin, screens)) = what else {
+@@ -2158,8 +2208,22 @@
+         drag_and_drop: DataDeviceManagerState::bind(&globals, &qh).ok(),
+         data_device: None,
+         quit: false,
++        recovery_lock: false,
+         to_render,
+     };
++    let _lock_observation = if crate::tohru_lock::recovering() {
++        let Ok(notifier) = globals.bind::<lock_notify::hyprland_lock_notifier_v1::HyprlandLockNotifierV1, _, _>(&qh, 1..=1, Silent) else {
++            eprintln!("lock   · the compositor cannot report its lock state for recovery");
++            crate::tohru_lock::recovery_unavailable();
++            return;
++        };
++        // The notifier sends an initial event only if the session is locked.
++        let observation = notifier.get_lock_notification(&qh, LockObservation);
++        notifier.destroy();
++        Some(observation)
++    } else {
++        None
++    };
+     match XdgShell::bind(&globals, &qh) {
+         Ok(xdg) => {
+             let _ = MOVABLE_LAYERS.set(MovableLayers { connection: connection.clone(), qh: qh.clone(), placed: Mutex::default(), said: Mutex::default() });

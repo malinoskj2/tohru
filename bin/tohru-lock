@@ -9,16 +9,21 @@ if [[ -n ${TOHRU_SHELL_DIR:-} ]]; then
     plain=$TOHRU_SHELL_DIR/lock/plain.plm
 fi
 compositor_lock() {
-    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${XDG_RUNTIME_DIR:-} && -n ${WAYLAND_DISPLAY:-} ]] || return 1
+    [[ -n ${XDG_RUNTIME_DIR:-} && -n ${WAYLAND_DISPLAY:-} ]] || return 1
     # Hyprland records its Wayland socket on the second line. A nested or
     # different compositor may inherit the outer session's instance signature.
-    local pid socket state display=$WAYLAND_DISPLAY
-    { read -r pid && read -r socket; } 2>/dev/null <"$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" || return 1
-    [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
+    local record pid socket state instance display=$WAYLAND_DISPLAY
     [[ $display == /* ]] || display=$XDG_RUNTIME_DIR/$display
-    [[ $display -ef $socket ]] || return 1
-    state=$(timeout 2 hyprctl --instance "$HYPRLAND_INSTANCE_SIGNATURE" locked 2>/dev/null) || return 1
-    printf '%s\n' "$state"
+    for record in "$XDG_RUNTIME_DIR"/hypr/*/hyprland.lock; do
+        { read -r pid && read -r socket; } 2>/dev/null <"$record" || continue
+        [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
+        [[ $display -ef $socket ]] || continue
+        instance=${record%/hyprland.lock}
+        state=$(timeout 2 hyprctl --instance "${instance##*/}" locked 2>/dev/null) || return 1
+        printf '%s\n' "$state"
+        return
+    done
+    return 1
 }
 
 # For hypridle's listeners, require a live locker that has received `locked`.
@@ -68,7 +73,8 @@ stop() {
 trap 'stop TERM 143' TERM
 trap 'stop INT 130' INT
 trap 'stop HUP 129' HUP
-export TOHRU_SHELL=1 TOHRU_LOCKER=1
+export TOHRU_SHELL=1 TOHRU_LOCKER=1 TOHRU_LOCK_FLOCK_FD=9
+export TOHRU_LOCK_RECOVERY=0
 scene=$styled
 # A style that does not compile (a shader, a typo) never gets the chance to fail mid-lock.
 if ! "$runtime" --check "$styled" >/dev/null 2>&1; then
@@ -78,7 +84,7 @@ fi
 delay=0
 while :; do
     rm -f -- "$TOHRU_LOCK_STATUS_SOCKET"
-    "$runtime" --scene "$scene" --no-hud --stall 0 --answer-as tohru-lock "$@" 9>&- &
+    "$runtime" --scene "$scene" --no-hud --stall 0 --answer-as tohru-lock "$@" &
     child=$!
     wait "$child"
     status=$?
@@ -86,17 +92,11 @@ while :; do
     case $status in
         0) hint false; exit 0 ;;
         # The compositor refused: another locker holds the session.
-        3|129|130|143) exit "$status" ;;
+        3|76|129|130|143) exit "$status" ;;
     esac
-    # Wait before checking the compositor so a force-unlock during backoff also
-    # cancels recovery.
     sleep "$delay"
-    case $(compositor_lock) in
-        true) ;;
-        false) hint false; exit 0 ;;
-        *) exit "$status" ;;
-    esac
-    printf 'tohru-lock: the locker ended with status %s; starting the plain style\n' "$status" >&2
+    printf 'tohru-lock: the locker ended with status %s; checking for a lock to recover\n' "$status" >&2
     scene=$plain
+    TOHRU_LOCK_RECOVERY=1
     (( delay < 5 )) && delay=$((delay + 1))
 done

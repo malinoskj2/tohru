@@ -25,6 +25,7 @@ def generated_units_valid(files, prefix):
     return ('KillMode=process' in files['tohru-launcher.service']['text'].splitlines()
             and 'Type=notify' in files['tohru-lock.service']['text'].splitlines()
             and 'NotifyAccess=all' in files['tohru-lock.service']['text'].splitlines()
+            and 'Restart=no' in files['tohru-lock.service']['text'].splitlines()
             and 'WantedBy=' not in files['tohru-lock.service']['text']
             and all('WantedBy=graphical-session.target' in files[name]['text'].splitlines()
                     for name in ('tohru-bar.service', 'tohru-session.service')))

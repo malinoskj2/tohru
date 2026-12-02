@@ -494,6 +494,10 @@ class LockWrapper(unittest.TestCase):
             "if a[0]=='--check': sys.exit(1 if a[1]==os.environ.get('CHECK_FAILS') else 0)\n"
             f"runs=open('{self.runs}','a+'); runs.seek(0); n=len(runs.readlines())\n"
             "runs.write(a[a.index('--scene')+1]+' '+os.environ.get('TOHRU_LOCKER','')+'\\n'); runs.close()\n"
+            "if os.environ['TOHRU_LOCK_RECOVERY']=='1':\n"
+            "    state=os.environ.get('RECOVERY_STATE','locked')\n"
+            "    if state=='unlocked': sys.exit(0)\n"
+            "    if state=='unavailable': sys.exit(76)\n"
             "code=os.environ['EXITS'].split(',')[n]\n"
             "if code=='kill': os.kill(os.getpid(), signal.SIGKILL)\n"
             "sys.exit(int(code))\n"
@@ -536,22 +540,23 @@ class LockWrapper(unittest.TestCase):
                 result, runs = self.lock(EXITS=exits, HYPRLAND_INSTANCE_SIGNATURE="private-hyprland")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(runs, ["styled.plm 1"] + ["plain.plm 1"] * (len(exits.split(",")) - 1))
-                self.assertIn("starting the plain style", result.stderr)
+                self.assertIn("checking for a lock to recover", result.stderr)
 
     def test_an_unlocked_compositor_cancels_recovery(self):
-        result, runs = self.lock(EXITS="75", HYPRLAND_INSTANCE_SIGNATURE="private-hyprland", COMPOSITOR_LOCK="false")
+        result, runs = self.lock(EXITS="75", RECOVERY_STATE="unlocked")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1"])
+        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
 
-    def test_unavailable_compositor_state_does_not_relock(self):
-        result, runs = self.lock(EXITS="75")
-        self.assertEqual(result.returncode, 75, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1"])
+    def test_recovery_does_not_depend_on_hyprland_ipc(self):
+        (self.path / "bin" / "hyprctl").unlink()
+        result, runs = self.lock(EXITS="75,0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
 
-    def test_another_compositor_cannot_authorize_recovery(self):
-        result, runs = self.lock(EXITS="75", WAYLAND_DISPLAY="different-display", HYPRLAND_INSTANCE_SIGNATURE="private-hyprland")
-        self.assertEqual(result.returncode, 75, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1"])
+    def test_unavailable_compositor_state_has_a_distinct_exit_status(self):
+        result, runs = self.lock(EXITS="75", RECOVERY_STATE="unavailable")
+        self.assertEqual(result.returncode, 76, result.stderr)
+        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
 
     def test_an_intentional_termination_does_not_relock(self):
         result, runs = self.lock(EXITS="143", HYPRLAND_INSTANCE_SIGNATURE="private-hyprland")
@@ -573,7 +578,7 @@ class LockWrapper(unittest.TestCase):
         self.assertEqual(runs, [])
 
     def test_running_tells_whether_a_locker_runs_without_starting_one(self):
-        env = {**self.env, "HYPRLAND_INSTANCE_SIGNATURE": "private-hyprland", "COMPOSITOR_LOCK": "false"}
+        env = {**self.env, "COMPOSITOR_LOCK": "false"}
         result = subprocess.run([str(ROOT / "bin/tohru-lock"), "--running"], env=env, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertFalse(self.runs.exists())

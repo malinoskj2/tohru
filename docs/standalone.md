@@ -219,8 +219,10 @@ Create/review a distro-appropriate `/etc/pam.d/tohru-lock` as an administrator;
 Tohru never installs PAM policy. Existing fallbacks are pleamar, hyprlock, then
 login. Do not copy another distro's PAM stack blindly. On Hyprland enable
 `misc:allow_session_lock_restore = true` for crash recovery. Automatic recovery
-requires `hyprctl` on the locker's `PATH` and a positive lock status from the current
-Hyprland session. Test recovery in a disposable session and retain TTY access.
+requires the compositor's Hyprland lock notification protocol. The locker checks
+that protocol immediately before requesting takeover. If the compositor cannot
+report its lock state, the wrapper returns status 76. Test recovery in a
+disposable session and retain TTY access.
 
 ## Fonts and shortcuts
 

@@ -26,6 +26,7 @@ pub const UNAVAILABLE: u8 = 4;
 pub const EXIT_STILL_LOCKED: i32 = 75;
 /// Exit status when the compositor refused the lock (another locker holds it).
 pub const EXIT_REFUSED: i32 = 3;
+const EXIT_RECOVERY_UNAVAILABLE: i32 = 76;
 
 /// How long a granted unlock waits for the scene's own release (its unlock
 /// motion) before the lock is released anyway.
@@ -39,16 +40,17 @@ static PERMIT_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static CHECKING_NOW: AtomicBool = AtomicBool::new(false);
 static REFUSED: AtomicBool = AtomicBool::new(false);
 static RELEASED: AtomicBool = AtomicBool::new(false);
+static RECOVERY_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static TERMINATION_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 #[cfg(unix)]
-pub fn record_termination(signal: i32) {
+pub(crate) fn record_termination(signal: i32) {
     TERMINATION_SIGNAL.store(signal, SeqCst);
 }
 
 #[cfg(unix)]
-pub fn signal_exit_code() -> Option<i32> {
+pub(crate) fn signal_exit_code() -> Option<i32> {
     let signal = TERMINATION_SIGNAL.load(SeqCst);
     (signal != 0 && locker()).then_some(128 + signal)
 }
@@ -58,6 +60,23 @@ pub fn signal_exit_code() -> Option<i32> {
 pub fn locker() -> bool {
     static LOCKER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *LOCKER.get_or_init(|| std::env::var("TOHRU_LOCKER").as_deref() == Ok("1"))
+}
+
+pub(crate) fn recovering() -> bool {
+    locker() && std::env::var("TOHRU_LOCK_RECOVERY").as_deref() == Ok("1")
+}
+
+pub(crate) fn recovery_unavailable() {
+    RECOVERY_UNAVAILABLE.store(true, SeqCst);
+}
+
+#[cfg(unix)]
+pub(crate) fn retain_lock_flock() {
+    if locker() && std::env::var("TOHRU_LOCK_FLOCK_FD").as_deref() == Ok("9") {
+        // SAFETY: fd 9 belongs to the wrapper's inherited flock. Marking it
+        // close-on-exec keeps the lock here while helpers run without it.
+        unsafe { libc::fcntl(9, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
 }
 
 /// A lock request went to the compositor: a new cycle, with no permit.
@@ -203,6 +222,8 @@ pub fn unlocked() -> bool {
 pub fn exit_code(normal: i32) -> i32 {
     if active() {
         EXIT_STILL_LOCKED
+    } else if RECOVERY_UNAVAILABLE.load(SeqCst) {
+        EXIT_RECOVERY_UNAVAILABLE
     } else if REFUSED.load(SeqCst) && !RELEASED.load(SeqCst) {
         EXIT_REFUSED
     } else {
@@ -292,6 +313,7 @@ mod tests {
         clear();
         REFUSED.store(false, SeqCst);
         RELEASED.store(false, SeqCst);
+        RECOVERY_UNAVAILABLE.store(false, SeqCst);
         CHECKING_NOW.store(false, SeqCst);
         guard
     }
@@ -380,6 +402,8 @@ mod tests {
         held();
         finished();
         assert_eq!(exit_code(0), 0, "the compositor ended a held lock itself");
+        recovery_unavailable();
+        assert_eq!(exit_code(0), EXIT_RECOVERY_UNAVAILABLE);
     }
 
     #[test]

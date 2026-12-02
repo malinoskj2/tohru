@@ -129,7 +129,7 @@ assert builtins.attrNames serviced.systemd.user.services == builtins.attrNames r
 assert builtins.all (name:
   serviced.systemd.user.services.${name}.Service.ExecStart
     == [ "${serviced.programs.tohru.package}/bin/${roles.${name}}" ]
-  && serviced.systemd.user.services.${name}.Service.Restart == "on-failure")
+  && serviced.systemd.user.services.${name}.Service.Restart == (if name == "tohru-lock" then "no" else "on-failure"))
   (builtins.attrNames roles);
 assert targets serviced "graphical-session.target";
 assert targets retargeted "hyprland-session.target";

@@ -91,7 +91,7 @@ let
       ExecStart = "${cfg.package}/bin/${spec.program}";
       Environment = [ "TOHRU_MANAGED_CONFIG=${managed}" ];
       Type = spec.type or "simple";
-      Restart = "on-failure";
+      Restart = if spec.restart or true then "on-failure" else "no";
       RestartSec = 2;
       KillMode = spec.kill_mode or "control-group";
       StandardOutput = "journal";
@@ -99,7 +99,6 @@ let
     } // lib.optionalAttrs ((spec.type or "") == "notify") {
       NotifyAccess = "all";
       TimeoutStartSec = spec.timeout;
-      RestartPreventExitStatus = spec.restart_prevent_exit_status;
     };
   } // lib.optionalAttrs (spec.install or true) {
     Install.WantedBy = [ cfg.systemd.target ];
