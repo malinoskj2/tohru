@@ -4,8 +4,15 @@ rustPlatform.buildRustPackage {
   version = "0.1.0";
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ../desktop/Cargo.toml ../desktop/Cargo.lock ../desktop/src ../desktop/tests ../share ../LICENSE ];
+    fileset = lib.fileset.unions [
+      ../desktop/Cargo.toml ../desktop/Cargo.lock ../desktop/src ../desktop/tests
+      ../bin/tohru-lock ../bin/tohru-session-action ../bin/tohru-native
+      ../share ../LICENSE
+    ];
   };
+  postPatch = ''
+    patchShebangs --build bin/tohru-lock bin/tohru-native
+  '';
   cargoRoot = "desktop";
   buildAndTestSubdir = "desktop";
   cargoLock.lockFile = ../desktop/Cargo.lock;
