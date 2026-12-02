@@ -177,7 +177,10 @@ after audio is sent to the player. Barge-in can still check for an interruption
 above the echo threshold. An unconfirmed interruption ends after one second or
 when capture disconnects. For eight seconds after playback, recognition can drop
 a transcript of four or more words that matches the opening of the completed
-speech. Short requests and common interruption commands remain eligible.
+speech. A matching streaming fragment waits for more words or the final
+transcript before it can interrupt playback. Common interruption commands such
+as “stop” still take effect immediately, and short requests remain eligible at
+finalization.
 
 The dragon shows at most 240 characters of a wake-accepted live transcript, never
 unrelated pre-wake chatter. Final text lingers five seconds; conversation end,

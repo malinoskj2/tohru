@@ -1,5 +1,5 @@
 use crate::{
-    policy::{self, SpeechBuffer},
+    policy::{self, SpeechBuffer, TranscriptStage},
     process::OwnedChild,
     profile::{HighError, HighVoice, Profiles},
     protocol::{diagnostic, emit, log},
@@ -224,7 +224,7 @@ pub trait Speech {
     fn speaking(&self) -> bool;
     fn echo_level(&self) -> f32;
     fn deaf(&self) -> bool;
-    fn matches_playback_prefix(&self, transcript: &str) -> bool;
+    fn matches_playback_prefix(&self, transcript: &str, stage: TranscriptStage) -> bool;
     fn spoken(&self) -> String;
     fn configure(&self, settings: Settings);
     fn unload(&self);
@@ -266,13 +266,13 @@ impl Speech for Control {
         Control::deaf(self)
     }
 
-    fn matches_playback_prefix(&self, transcript: &str) -> bool {
+    fn matches_playback_prefix(&self, transcript: &str, stage: TranscriptStage) -> bool {
         let state = lock(&self.state.0);
         state
             .last_audio
             .is_some_and(|at| at.elapsed() < ECHO_TRANSCRIPT_WINDOW)
             && !state.last_answer_prefix.is_empty()
-            && policy::matches_prefix(&state.last_answer_prefix, transcript)
+            && policy::matches_prefix(&state.last_answer_prefix, transcript, stage)
     }
 
     fn spoken(&self) -> String {
@@ -1259,7 +1259,7 @@ mod tests {
             let at = Instant::now().checked_sub(CAPTURE_TAIL).unwrap();
             state.record_audio(at, true);
         }
-        assert!(!speaker.matches_playback_prefix("Only one of these"));
+        assert!(!speaker.matches_playback_prefix("Only one of these", TranscriptStage::Final));
         {
             let mut state = lock(&speaker.state.0);
             state.complete_sentence("Only one of these works.".into());
@@ -1267,21 +1267,23 @@ mod tests {
         }
         speaker.hush();
         assert!(!speaker.deaf());
-        assert!(speaker.matches_playback_prefix("Only one of these works, it"));
-        assert!(!speaker.matches_playback_prefix("Only one of the"));
-        assert!(!speaker.matches_playback_prefix("It works for me"));
+        assert!(
+            speaker.matches_playback_prefix("Only one of these works, it", TranscriptStage::Final)
+        );
+        assert!(!speaker.matches_playback_prefix("Only one of the", TranscriptStage::Final));
+        assert!(!speaker.matches_playback_prefix("It works for me", TranscriptStage::Final));
 
         {
             let mut state = lock(&speaker.state.0);
             state.record_audio(Instant::now(), true);
         }
         assert!(speaker.deaf());
-        assert!(!speaker.matches_playback_prefix("Only one of these"));
-        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
+        assert!(!speaker.matches_playback_prefix("Only one of these", TranscriptStage::Final));
+        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE", TranscriptStage::Final));
         lock(&speaker.state.0).complete_sentence("All right Jesse, here it is.".into());
-        assert!(speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
+        assert!(speaker.matches_playback_prefix("ALL RIGHT JESSE HERE", TranscriptStage::Final));
         lock(&speaker.state.0).last_audio = Instant::now().checked_sub(ECHO_TRANSCRIPT_WINDOW);
-        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
+        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE", TranscriptStage::Final));
     }
 
     #[test]

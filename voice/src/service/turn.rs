@@ -1,4 +1,5 @@
 use super::*;
+use crate::policy::TranscriptStage;
 
 impl Voice {
     pub fn step(&mut self, frame: &[f32]) -> Result<()> {
@@ -101,7 +102,10 @@ impl Voice {
         } else {
             self.asr.partial()
         };
-        let partial = if self.speaker.matches_playback_prefix(&partial) {
+        let partial = if self
+            .speaker
+            .matches_playback_prefix(&partial, TranscriptStage::Partial)
+        {
             String::new()
         } else {
             partial
@@ -304,7 +308,10 @@ impl Voice {
         if !pending && !transcript.trim().is_empty() {
             transcript = self.high_transcript(transcript);
         }
-        if self.speaker.matches_playback_prefix(&transcript) {
+        if self
+            .speaker
+            .matches_playback_prefix(&transcript, TranscriptStage::Final)
+        {
             diagnostic("transcript_suppressed", json!({"reason":"playback_prefix"}));
             self.discard_interruption();
             if !self.display.is_empty() {

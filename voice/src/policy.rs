@@ -43,8 +43,21 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
-pub(crate) fn matches_prefix(normalized_answer: &str, transcript: &str) -> bool {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TranscriptStage {
+    Partial,
+    Final,
+}
+
+pub(crate) fn matches_prefix(
+    normalized_answer: &str,
+    transcript: &str,
+    stage: TranscriptStage,
+) -> bool {
     let tokens = words(transcript);
+    if stage == TranscriptStage::Final && tokens.len() < 4 {
+        return false;
+    }
     let interruption = tokens
         .iter()
         .map(String::as_str)
@@ -52,14 +65,17 @@ pub(crate) fn matches_prefix(normalized_answer: &str, transcript: &str) -> bool 
         .is_some_and(|word| {
             ["stop", "wait", "hold", "pause", "cancel", "hush", "no"].contains(&word)
         });
-    if tokens.len() < 4 || interruption || explicit_hold(transcript) || explicit_handoff(transcript)
-    {
+    if interruption || explicit_hold(transcript) || explicit_handoff(transcript) {
         return false;
     }
     let transcript = normalize(transcript);
-    normalized_answer
-        .strip_prefix(&transcript)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    !transcript.is_empty()
+        && normalized_answer
+            .strip_prefix(&transcript)
+            .is_some_and(|rest| {
+                // Streaming ASR may still be decoding the last word.
+                stage == TranscriptStage::Partial || rest.is_empty() || rest.starts_with(' ')
+            })
 }
 
 pub fn sentence(text: &str) -> String {

@@ -158,8 +158,8 @@ impl Speech for FakeSpeaker {
         self.0.borrow().quiet
     }
 
-    fn matches_playback_prefix(&self, transcript: &str) -> bool {
-        policy::matches_prefix(&self.0.borrow().playback_prefix, transcript)
+    fn matches_playback_prefix(&self, transcript: &str, stage: policy::TranscriptStage) -> bool {
+        policy::matches_prefix(&self.0.borrow().playback_prefix, transcript, stage)
     }
 
     fn spoken(&self) -> String {
@@ -737,6 +737,52 @@ fn playback_prefixes_never_barge_or_start_a_turn() {
         rig.speak(8, 35);
         assert!(names(&captured()).iter().any(|event| event == "turn"));
     }
+}
+
+#[test]
+fn a_short_echo_partial_never_confirms_barge() {
+    let answer = "Only a subset is available.";
+    let mut rig = rig(&["Only", answer], answer);
+    rig.speaker.0.borrow_mut().playback_prefix = policy::normalize(answer);
+    barge(&mut rig);
+    rig.step(0.1);
+    rig.vad.set(0.);
+    for _ in 0..25 {
+        rig.step(0.);
+    }
+    let emitted = names(&captured());
+    assert_eq!(
+        (rig.spoken().hushed, rig.spoken().resumes, emitted),
+        (0, 1, Vec::<String>::new()),
+        "a growing transcript of Tohru's own words should resume playback"
+    );
+}
+
+#[test]
+fn a_matching_partial_can_barge_after_diverging_or_finishing() {
+    let mut diverges = rig(
+        &["Onl", "Only", "Only if we have time"],
+        "Only if we have time",
+    );
+    diverges.speaker.0.borrow_mut().playback_prefix = "only a subset is available".into();
+    barge(&mut diverges);
+    for _ in 0..2 {
+        diverges.step(0.1);
+        assert_eq!(diverges.spoken().hushed, 0);
+    }
+    diverges.step(0.1);
+    assert_eq!(diverges.spoken().hushed, 1);
+    assert!(names(&captured()).iter().any(|event| event == "barge"));
+
+    let mut finishes = rig(&["Just one"], "Just one");
+    finishes.speaker.0.borrow_mut().playback_prefix = "just one subset is available".into();
+    barge(&mut finishes);
+    finishes.step(0.1);
+    assert_eq!(finishes.spoken().hushed, 0);
+    let deadline = finishes.voice.barge_check.as_ref().unwrap().deadline;
+    finishes.voice.expire_interruption(deadline);
+    assert_eq!(finishes.spoken().hushed, 1);
+    assert!(names(&captured()).iter().any(|event| event == "turn"));
 }
 
 #[test]
