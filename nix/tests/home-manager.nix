@@ -131,6 +131,8 @@ assert builtins.all (name:
     == [ "${serviced.programs.tohru.package}/bin/${roles.${name}}" ]
   && serviced.systemd.user.services.${name}.Service.Restart == (if name == "tohru-lock" then "no" else "on-failure"))
   (builtins.attrNames roles);
+assert serviced.systemd.user.services.tohru-lock.Service.ExitType == "cgroup";
+assert serviced.systemd.user.services.tohru-lock.Service.KillMode == "control-group";
 assert targets serviced "graphical-session.target";
 assert targets retargeted "hyprland-session.target";
 assert builtins.all (name: serviced.systemd.user.services.${name}.Service.Environment

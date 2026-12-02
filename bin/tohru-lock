@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
-root=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)
+wrapper=$(readlink -f -- "${BASH_SOURCE[0]}")
+root=$(cd -- "$(dirname -- "$wrapper")/.." && pwd)
 runtime=${TOHRU_RUNTIME_OVERRIDE:-${TOHRU_RUNTIME:-pleamar}}
 styled=${TOHRU_LOCK_SCENE:-$root/shell/lock/lock.plm}
 plain=${TOHRU_LOCK_PLAIN_SCENE:-$root/shell/lock/plain.plm}
@@ -19,12 +20,17 @@ compositor_lock() {
         [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
         [[ $display -ef $socket ]] || continue
         instance=${record%/hyprland.lock}
-        state=$(timeout 2 hyprctl --instance "${instance##*/}" locked 2>/dev/null) || return 1
+        state=$(timeout -k 1 2 hyprctl --instance "${instance##*/}" locked 2>/dev/null) || return 1
         printf '%s\n' "$state"
         return
     done
     return 1
 }
+
+if [[ ${1:-} == --compositor-lock-state ]]; then
+    compositor_lock
+    exit $?
+fi
 
 # For hypridle's listeners, require a live locker that has received `locked`.
 if [[ ${1:-} == --running ]]; then
@@ -74,6 +80,7 @@ trap 'stop TERM 143' TERM
 trap 'stop INT 130' INT
 trap 'stop HUP 129' HUP
 export TOHRU_SHELL=1 TOHRU_LOCKER=1 TOHRU_LOCK_FLOCK_FD=9
+export TOHRU_LOCK_COMPOSITOR_PROBE="$wrapper"
 export TOHRU_LOCK_RECOVERY=0
 scene=$styled
 # A style that does not compile (a shader, a typo) never gets the chance to fail mid-lock.

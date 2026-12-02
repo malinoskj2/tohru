@@ -99,6 +99,8 @@ let
     } // lib.optionalAttrs ((spec.type or "") == "notify") {
       NotifyAccess = "all";
       TimeoutStartSec = spec.timeout;
+    } // lib.optionalAttrs (spec ? exit_type) {
+      ExitType = spec.exit_type;
     };
   } // lib.optionalAttrs (spec.install or true) {
     Install.WantedBy = [ cfg.systemd.target ];

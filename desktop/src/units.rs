@@ -31,6 +31,7 @@ pub struct ServiceSpec {
     pub description: String,
     #[serde(rename = "type")]
     pub kind: Option<String>,
+    pub exit_type: Option<String>,
     pub kill_mode: Option<String>,
     pub timeout: Option<u64>,
     #[serde(default = "enabled")]
@@ -151,6 +152,9 @@ pub fn unit_text(
             spec.timeout.unwrap_or_default()
         );
     }
+    if let Some(exit_type) = &spec.exit_type {
+        let _ = writeln!(text, "ExitType={exit_type}");
+    }
     if let Some(managed) = managed.filter(|path| !path.is_empty()) {
         let _ = writeln!(
             text,
@@ -256,6 +260,7 @@ mod tests {
                 && lock.contains("NotifyAccess=all\nTimeoutStartSec=30\n")
         );
         assert!(lock.contains("Restart=no\n") && !lock.contains("WantedBy="));
+        assert!(lock.contains("ExitType=cgroup\n") && lock.contains("KillMode=control-group\n"));
         let launcher = unit_text(
             specs.get("launcher").unwrap(),
             Path::new("/opt/Tohru % 1/bin"),
@@ -305,6 +310,7 @@ mod tests {
             program: "tohru-wallpaper serve".into(),
             description: "Tohru wallpaper owner".into(),
             kind: None,
+            exit_type: None,
             kill_mode: None,
             timeout: None,
             restart: true,

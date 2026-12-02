@@ -583,6 +583,17 @@ class LockWrapper(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(self.runs.exists())
 
+    def test_recovery_probe_queries_only_the_matching_wayland_session(self):
+        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
+        for value in ("true", "false"):
+            with self.subTest(value=value):
+                result = subprocess.run(command, env={**self.env, "COMPOSITOR_LOCK": value},
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (0, value + "\n"))
+        result = subprocess.run(command, env={**self.env, "WAYLAND_DISPLAY": "other-display"},
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
     def test_without_required_flock_it_reports_failure_before_lock_start(self):
         (self.path / "bin" / "flock").unlink(missing_ok=True)
         result, runs = self.lock(EXITS="0")

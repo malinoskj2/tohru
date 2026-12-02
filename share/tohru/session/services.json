@@ -39,6 +39,7 @@
     "description": "Tohru session locker",
     "type": "notify",
     "timeout": 30,
+    "exit_type": "cgroup",
     "install": false,
     "restart": false
   },

@@ -30,11 +30,11 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
      drag_and_drop: Option<DataDeviceManagerState>,
      data_device: Option<DataDevice>,
      quit: bool,
-+    recovery_lock: bool,
++    recovery_lock: Option<LockState>,
      to_render: Sender<ToRender>,
      qh: QueueHandle<State>,
      /// The memory for the captures of what's behind, one per surface.
-@@ -1551,9 +1552,58 @@
+@@ -1551,9 +1552,105 @@
 
  static LOCKS: std::sync::OnceLock<Locks> = std::sync::OnceLock::new();
 
@@ -48,11 +48,20 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
 +}
 +
 +struct LockObservation;
++#[derive(Clone, Copy)]
++enum LockState {
++    Locked,
++    Unlocked,
++}
++
 +impl Dispatch2<lock_notify::hyprland_lock_notification_v1::HyprlandLockNotificationV1, State> for LockObservation {
 +    fn event(&self, state: &mut State, _: &lock_notify::hyprland_lock_notification_v1::HyprlandLockNotificationV1,
 +        event: lock_notify::hyprland_lock_notification_v1::Event, _: &Connection, _: &QueueHandle<State>) {
 +        use lock_notify::hyprland_lock_notification_v1::Event;
-+        state.recovery_lock = matches!(event, Event::Locked);
++        state.recovery_lock = Some(match event {
++            Event::Locked => LockState::Locked,
++            Event::Unlocked => LockState::Unlocked,
++        });
 +    }
 +}
 +
@@ -61,16 +70,54 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
 +struct RecoverLock {
 +    which: usize,
 +    face: LockFaceConfig,
++    ipc: IpcObservation,
++}
++
++#[derive(Clone, Copy)]
++enum IpcObservation {
++    Unqueried,
++    Queried(Option<LockState>),
++}
++
++fn query_recovery_lock() -> Option<LockState> {
++    let probe = std::env::var_os("TOHRU_LOCK_COMPOSITOR_PROBE")?;
++    let result = std::process::Command::new(probe).arg("--compositor-lock-state").output().ok()?;
++    if !result.status.success() {
++        return None;
++    }
++    match result.stdout.as_slice() {
++        b"true\n" => Some(LockState::Locked),
++        b"false\n" => Some(LockState::Unlocked),
++        _ => None,
++    }
 +}
 +
 +impl Dispatch2<wayland_client::protocol::wl_callback::WlCallback, State> for RecoverLock {
 +    fn event(&self, state: &mut State, _: &wayland_client::protocol::wl_callback::WlCallback,
-+        _: wayland_client::protocol::wl_callback::Event, _: &Connection, _: &QueueHandle<State>) {
-+        if state.recovery_lock {
-+            lock_screen_now(self.which, Some(self.face.clone()));
-+        } else {
-+            println!("lock   · the compositor is already unlocked");
-+            crate::quit_from_scene();
++        _: wayland_client::protocol::wl_callback::Event, connection: &Connection, qh: &QueueHandle<State>) {
++        let lock = state.recovery_lock.or(match self.ipc {
++            IpcObservation::Unqueried => None,
++            IpcObservation::Queried(lock) => lock,
++        });
++        match lock {
++            Some(LockState::Locked) => lock_screen_now(self.which, Some(self.face.clone())),
++            Some(LockState::Unlocked) => {
++                println!("lock   · the compositor is already unlocked");
++                crate::quit_from_scene();
++            }
++            None if matches!(self.ipc, IpcObservation::Unqueried) => {
++                // Hyprland may already be locked before it sends the first
++                // notification. Dispatch any events queued during the IPC
++                // query before deciding whether to request takeover.
++                let ipc = IpcObservation::Queried(query_recovery_lock());
++                connection.display().sync(qh, Self { which: self.which, face: self.face.clone(), ipc });
++                let _ = connection.flush();
++            }
++            None => {
++                eprintln!("lock   · the compositor has not reported a lock state for recovery");
++                crate::tohru_lock::recovery_unavailable();
++                crate::quit_from_scene();
++            }
 +        }
 +    }
 +}
@@ -83,7 +130,7 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
 +        let Some(c) = LOCKS.get() else { return };
 +        // Process any queued unlock notification on the Wayland thread, then
 +        // send the takeover request without waiting on the scene or renderer.
-+        c.connection.display().sync(&c.qh, RecoverLock { which, face });
++        c.connection.display().sync(&c.qh, RecoverLock { which, face, ipc: IpcObservation::Unqueried });
 +        let _ = c.connection.flush();
 +    } else {
 +        lock_screen_now(which, what);
@@ -94,11 +141,11 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
      let Some(c) = LOCKS.get() else { return };
      let mut engaged = c.engaged.lock().unwrap();
      let Some((bounds, origin, screens)) = what else {
-@@ -2158,8 +2208,22 @@
+@@ -2158,8 +2255,22 @@
          drag_and_drop: DataDeviceManagerState::bind(&globals, &qh).ok(),
          data_device: None,
          quit: false,
-+        recovery_lock: false,
++        recovery_lock: None,
          to_render,
      };
 +    let _lock_observation = if crate::tohru_lock::recovering() {
