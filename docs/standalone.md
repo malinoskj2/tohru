@@ -218,10 +218,9 @@ See [swayidle's manual](https://github.com/swaywm/swayidle/blob/master/swayidle.
 Create/review a distro-appropriate `/etc/pam.d/tohru-lock` as an administrator;
 Tohru never installs PAM policy. Existing fallbacks are pleamar, hyprlock, then
 login. Do not copy another distro's PAM stack blindly. On Hyprland enable
-`misc:allow_session_lock_restore = true` for crash recovery. Other compositors may
-keep an abandoned session locked without allowing a replacement; test recovery
-in a disposable session, retain TTY access, and be ready to terminate/restart that
-session. A compositor refusing a duplicate lock is not retried as a new owner.
+`misc:allow_session_lock_restore = true` for crash recovery. Automatic recovery
+requires `hyprctl` on the locker's `PATH` and a positive lock status from the current
+Hyprland session. Test recovery in a disposable session and retain TTY access.
 
 ## Fonts and shortcuts
 

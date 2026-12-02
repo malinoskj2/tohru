@@ -32,7 +32,7 @@ The package contains these programs:
 | `tohru-launcher-run` | The launcher |
 | `tohru-notifications-run` | The notification daemon |
 | `tohru-settings-run` | The Settings window (normally started by `tohru settings open`) |
-| `tohru-lock` | The lock screen; exits when unlocked. `tohru-lock --running` exits 0 while one runs |
+| `tohru-lock` | The lock screen. `tohru-lock --running` exits 0 when a live Tohru locker in the current session confirms that it holds the lock |
 | `tohru-greeter` | The `greetd` login screen; speaks `GREETD_SOCK`, never PAM directly |
 | `tohru-polkit-run` | The polkit authentication agent and its dialog (idle unless `polkit.agent` is true) |
 | `tohru` | The CLI |

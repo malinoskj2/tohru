@@ -21,8 +21,8 @@ pub const ACCEPTED: u8 = 2;
 pub const REJECTED: u8 = 3;
 pub const UNAVAILABLE: u8 = 4;
 
-/// Exit status of a locker that ends while its lock is still engaged: whoever
-/// supervises it must start another, which the compositor lets take over.
+/// Exit status of a locker that exits with an outstanding lock request.
+/// Recovery requires a fresh compositor check.
 pub const EXIT_STILL_LOCKED: i32 = 75;
 /// Exit status when the compositor refused the lock (another locker holds it).
 pub const EXIT_REFUSED: i32 = 3;
@@ -39,6 +39,19 @@ static PERMIT_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static CHECKING_NOW: AtomicBool = AtomicBool::new(false);
 static REFUSED: AtomicBool = AtomicBool::new(false);
 static RELEASED: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
+static TERMINATION_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[cfg(unix)]
+pub fn record_termination(signal: i32) {
+    TERMINATION_SIGNAL.store(signal, SeqCst);
+}
+
+#[cfg(unix)]
+pub fn signal_exit_code() -> Option<i32> {
+    let signal = TERMINATION_SIGNAL.load(SeqCst);
+    (signal != 0 && locker()).then_some(128 + signal)
+}
 
 /// The dedicated locker process (`TOHRU_LOCKER=1`): takes no orders from
 /// outside, does not reload its scene, and leaves once it has unlocked.

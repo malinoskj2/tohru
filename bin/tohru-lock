@@ -8,17 +8,31 @@ if [[ -n ${TOHRU_SHELL_DIR:-} ]]; then
     styled=$TOHRU_SHELL_DIR/lock/lock.plm
     plain=$TOHRU_SHELL_DIR/lock/plain.plm
 fi
-# For hypridle's listeners: whether a locker runs. It reads the process list, since probing
-# the flock would make a locker starting at that moment think another one holds the session.
+compositor_lock() {
+    [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -n ${XDG_RUNTIME_DIR:-} && -n ${WAYLAND_DISPLAY:-} ]] || return 1
+    # Hyprland records its Wayland socket on the second line. A nested or
+    # different compositor may inherit the outer session's instance signature.
+    local pid socket state display=$WAYLAND_DISPLAY
+    { read -r pid && read -r socket; } 2>/dev/null <"$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.lock" || return 1
+    [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
+    [[ $display == /* ]] || display=$XDG_RUNTIME_DIR/$display
+    [[ $display -ef $socket ]] || return 1
+    state=$(timeout 2 hyprctl --instance "$HYPRLAND_INSTANCE_SIGNATURE" locked 2>/dev/null) || return 1
+    printf '%s\n' "$state"
+}
+
+# For hypridle's listeners, require a live locker that has received `locked`.
 if [[ ${1:-} == --running ]]; then
-    exec pgrep -u "$(id -u)" -f -- '--answer-as tohru-lock( |$)' >/dev/null
+    [[ $(compositor_lock) != false ]] || exit 1
+    exec "$root/bin/tohru-session-action" held
 fi
 [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR ]] || { printf 'tohru-lock: XDG_RUNTIME_DIR is not set\n' >&2; exit 2; }
 
 # A private readiness endpoint must never be unlinked by a second wrapper.
 # util-linux flock is a supported dependency; fail visibly when it is missing.
 command -v flock >/dev/null || { printf 'tohru-lock: install util-linux (flock)\n' >&2; exit 2; }
-exec 9>"$XDG_RUNTIME_DIR/tohru-lock-$(printf '%s\0%s' "${WAYLAND_DISPLAY:-}" "${XDG_SESSION_ID:-}" | sha256sum | cut -c1-16).lock" || exit 2
+lock_session=$(printf '%s\0%s' "${WAYLAND_DISPLAY:-}" "${XDG_SESSION_ID:-}" | sha256sum | cut -c1-16)
+exec 9>"$XDG_RUNTIME_DIR/tohru-lock-$lock_session.lock" || exit 2
 flock -n 9 || exit 0
 
 session_path() {
@@ -40,9 +54,20 @@ hint() {
 }
 session=$(session_path) || session=
 
-lock_session=$(printf '%s\0%s' "${WAYLAND_DISPLAY:-}" "${XDG_SESSION_ID:-}" | sha256sum | cut -c1-16)
 export TOHRU_LOCK_STATUS_SOCKET="$XDG_RUNTIME_DIR/tohru-lock-$lock_session.status"
 trap 'rm -f -- "$TOHRU_LOCK_STATUS_SOCKET"' EXIT
+child=
+stop() {
+    local signal=$1 status=$2
+    if [[ -n $child ]]; then
+        kill -s "$signal" "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+    fi
+    exit "$status"
+}
+trap 'stop TERM 143' TERM
+trap 'stop INT 130' INT
+trap 'stop HUP 129' HUP
 export TOHRU_SHELL=1 TOHRU_LOCKER=1
 scene=$styled
 # A style that does not compile (a shader, a typo) never gets the chance to fail mid-lock.
@@ -53,18 +78,25 @@ fi
 delay=0
 while :; do
     rm -f -- "$TOHRU_LOCK_STATUS_SOCKET"
-    "$runtime" --scene "$scene" --no-hud --stall 0 --answer-as tohru-lock "$@"
+    "$runtime" --scene "$scene" --no-hud --stall 0 --answer-as tohru-lock "$@" 9>&- &
+    child=$!
+    wait "$child"
     status=$?
+    child=
     case $status in
         0) hint false; exit 0 ;;
         # The compositor refused: another locker holds the session.
-        3) exit 3 ;;
+        3|129|130|143) exit "$status" ;;
     esac
-    # Anything else may have left the session locked with nobody to unlock it. Hyprland
-    # lets a new locker take over (misc:allow_session_lock_restore); the plain style has
-    # no shaders or captures that could fail the same way again.
+    # Wait before checking the compositor so a force-unlock during backoff also
+    # cancels recovery.
+    sleep "$delay"
+    case $(compositor_lock) in
+        true) ;;
+        false) hint false; exit 0 ;;
+        *) exit "$status" ;;
+    esac
     printf 'tohru-lock: the locker ended with status %s; starting the plain style\n' "$status" >&2
     scene=$plain
-    sleep "$delay"
     (( delay < 5 )) && delay=$((delay + 1))
 done

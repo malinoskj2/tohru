@@ -83,6 +83,26 @@ fn sleep_suspends_only_after_the_locker_confirms_a_fresh_challenge() {
 }
 
 #[test]
+fn held_checks_only_the_current_sessions_live_locker() {
+    let running = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let locker = locker(running.path(), true);
+    assert_eq!(
+        run(other.path(), "held"),
+        (Some(1), String::new(), String::new())
+    );
+    assert_eq!(
+        run(running.path(), "held"),
+        (Some(0), String::new(), String::new())
+    );
+    locker.join().unwrap();
+    assert_eq!(
+        run(running.path(), "held"),
+        (Some(1), String::new(), String::new())
+    );
+}
+
+#[test]
 fn a_stale_reply_or_inactive_locker_never_suspends() {
     let runtime = tempfile::tempdir().unwrap();
     fake_systemctl(runtime.path(), "active");

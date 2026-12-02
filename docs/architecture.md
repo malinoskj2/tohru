@@ -39,7 +39,8 @@ Home Manager and standalone generation.
 
 - One locker per display/session (`flock` on a private hashed runtime path). Missing required flock is an explicit failure. The compositor also refuses a second lock (exit 3, not retried).
 - Before locking, the wrapper runs `pleamar --check` on the styled scene, which compiles its shaders. A scene that fails locks with `plain.plm`, which has no shaders and no screen capture.
-- Any other exit than 0 (a crash, a kill, exit 75 for a quit while still locked) starts the plain scene again. The compositor keeps the session locked meanwhile; Hyprland needs `misc:allow_session_lock_restore = true` to let the new locker take over.
+- After a crash, the wrapper starts the plain scene only when Hyprland reports that the same Wayland session is still locked. Hyprland needs `misc:allow_session_lock_restore = true` to allow the takeover.
+- The locker exits when the compositor ends its lock. `tohru-lock --running` requires a live, compositor-confirmed lock from the current session. A termination signal stops the locker without starting the plain scene.
 - Only the native side reads the password field. Luau sees bullets and a verdict (`lock_auth`: 0 idle, 1 checking, 2 accepted, 3 rejected, 4 PAM unavailable). The password is zeroed once PAM has answered.
 - Unlocking needs a PAM success for the lock cycle that is still held; a permit does not carry over to the next lock. `--say` requests to a locker are refused, it does not hot-reload, and it does not relaunch itself when its binary changes.
 - A monitor plugged in while locked gets its own face. A stalled locker leaves the compositor's lock in place.
