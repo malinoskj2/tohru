@@ -88,7 +88,7 @@ let
       ConditionEnvironment = "WAYLAND_DISPLAY";
     };
     Service = {
-      ExecStart = "${cfg.package}/bin/${spec.program}";
+      ExecStart = "${lib.optionalString (spec.ignore_exec_status or false) "-"}${cfg.package}/bin/${spec.program}";
       Environment = [ "TOHRU_MANAGED_CONFIG=${managed}" ];
       Type = spec.type or "simple";
       Restart = if spec.restart or true then "on-failure" else "no";

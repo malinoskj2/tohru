@@ -508,7 +508,7 @@ class LockWrapper(unittest.TestCase):
         wayland.touch()
         instance = self.path / "xdg" / "hypr" / "private-hyprland"
         instance.mkdir(parents=True)
-        (instance / "hyprland.lock").write_text("1\nwayland-test\n")
+        (instance / "hyprland.lock").write_text(f"{os.getpid()}\nwayland-test\n")
         self.env = {"PATH": str(tools), "HOME": str(self.path), "XDG_RUNTIME_DIR": str(self.path / "xdg"), "WAYLAND_DISPLAY": wayland.name, "TOHRU_RUNTIME": str(self.runtime), "TOHRU_LOCK_SCENE": "styled.plm", "TOHRU_LOCK_PLAIN_SCENE": "plain.plm"}
         hyprctl = tools / "hyprctl"
         hyprctl.write_text(
@@ -593,6 +593,23 @@ class LockWrapper(unittest.TestCase):
         result = subprocess.run(command, env={**self.env, "WAYLAND_DISPLAY": "other-display"},
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual((result.returncode, result.stdout), (1, ""))
+
+    def test_recovery_probe_skips_unusable_matching_records(self):
+        for name, pid in (("a-dead", 2147483647), ("b-reused-pid", os.getpid())):
+            stale = self.path / "xdg" / "hypr" / name
+            stale.mkdir()
+            (stale / "hyprland.lock").write_text(f"{pid}\nwayland-test\n")
+        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (0, "true\n"))
+
+    def test_recovery_probe_bounds_a_compositor_that_ignores_term(self):
+        hyprctl = self.path / "bin" / "hyprctl"
+        hyprctl.write_text("#!/usr/bin/env bash\ntrap '' TERM\nexec sleep 20\n")
+        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
 
     def test_without_required_flock_it_reports_failure_before_lock_start(self):
         (self.path / "bin" / "flock").unlink(missing_ok=True)

@@ -32,6 +32,8 @@ pub struct ServiceSpec {
     #[serde(rename = "type")]
     pub kind: Option<String>,
     pub exit_type: Option<String>,
+    #[serde(default)]
+    pub ignore_exec_status: bool,
     pub kill_mode: Option<String>,
     pub timeout: Option<u64>,
     #[serde(default = "enabled")]
@@ -137,10 +139,11 @@ pub fn unit_text(
     }
     let kind = spec.kind.as_deref().unwrap_or("simple");
     let restart = if spec.restart { "on-failure" } else { "no" };
+    let exec_prefix = if spec.ignore_exec_status { "-" } else { "" };
     let mut text = String::new();
     let _ = write!(
         text,
-        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n\n[Service]\nType={kind}\nExecStart={}\nRestart={restart}\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
+        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n\n[Service]\nType={kind}\nExecStart={exec_prefix}{}\nRestart={restart}\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
         spec.description,
         exec.join(" "),
         spec.kill_mode.as_deref().unwrap_or("control-group"),
@@ -261,6 +264,7 @@ mod tests {
         );
         assert!(lock.contains("Restart=no\n") && !lock.contains("WantedBy="));
         assert!(lock.contains("ExitType=cgroup\n") && lock.contains("KillMode=control-group\n"));
+        assert!(lock.contains("ExecStart=-\""));
         let launcher = unit_text(
             specs.get("launcher").unwrap(),
             Path::new("/opt/Tohru % 1/bin"),
@@ -311,6 +315,7 @@ mod tests {
             description: "Tohru wallpaper owner".into(),
             kind: None,
             exit_type: None,
+            ignore_exec_status: false,
             kill_mode: None,
             timeout: None,
             restart: true,

@@ -128,7 +128,7 @@ assert servicesOnly.systemd.user.services == { };
 assert builtins.attrNames serviced.systemd.user.services == builtins.attrNames roles;
 assert builtins.all (name:
   serviced.systemd.user.services.${name}.Service.ExecStart
-    == [ "${serviced.programs.tohru.package}/bin/${roles.${name}}" ]
+    == [ "${pkgs.lib.optionalString (name == "tohru-lock") "-"}${serviced.programs.tohru.package}/bin/${roles.${name}}" ]
   && serviced.systemd.user.services.${name}.Service.Restart == (if name == "tohru-lock" then "no" else "on-failure"))
   (builtins.attrNames roles);
 assert serviced.systemd.user.services.tohru-lock.Service.ExitType == "cgroup";

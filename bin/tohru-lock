@@ -9,7 +9,7 @@ if [[ -n ${TOHRU_SHELL_DIR:-} ]]; then
     styled=$TOHRU_SHELL_DIR/lock/lock.plm
     plain=$TOHRU_SHELL_DIR/lock/plain.plm
 fi
-compositor_lock() {
+compositor_lock_state() {
     [[ -n ${XDG_RUNTIME_DIR:-} && -n ${WAYLAND_DISPLAY:-} ]] || return 1
     # Hyprland records its Wayland socket on the second line. A nested or
     # different compositor may inherit the outer session's instance signature.
@@ -17,15 +17,22 @@ compositor_lock() {
     [[ $display == /* ]] || display=$XDG_RUNTIME_DIR/$display
     for record in "$XDG_RUNTIME_DIR"/hypr/*/hyprland.lock; do
         { read -r pid && read -r socket; } 2>/dev/null <"$record" || continue
+        [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null || continue
         [[ $socket == /* ]] || socket=$XDG_RUNTIME_DIR/$socket
         [[ $display -ef $socket ]] || continue
         instance=${record%/hyprland.lock}
-        state=$(timeout -k 1 2 hyprctl --instance "${instance##*/}" locked 2>/dev/null) || return 1
-        printf '%s\n' "$state"
-        return
+        state=$(hyprctl --instance "${instance##*/}" locked 2>/dev/null) || continue
+        case $state in
+            true|false) printf '%s\n' "$state"; return ;;
+        esac
     done
     return 1
 }
+
+compositor_lock() (
+    export -f compositor_lock_state
+    exec timeout -k 1 2 bash -c compositor_lock_state
+)
 
 if [[ ${1:-} == --compositor-lock-state ]]; then
     compositor_lock

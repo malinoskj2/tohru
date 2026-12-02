@@ -17,10 +17,11 @@ def generated_units_valid(files, prefix):
         return False
     for name, program in expected.items():
         text = files[name]['text']
+        exec_prefix = '-' if name == 'tohru-lock.service' else ''
         if not all(line in text.splitlines() for line in (
                 '[Unit]', '[Service]', 'PartOf=graphical-session.target',
                 'After=graphical-session.target', 'ConditionEnvironment=WAYLAND_DISPLAY',
-                f'ExecStart="{prefix / program}"')):
+                f'ExecStart={exec_prefix}"{prefix / program}"')):
             return False
     return ('KillMode=process' in files['tohru-launcher.service']['text'].splitlines()
             and 'Type=notify' in files['tohru-lock.service']['text'].splitlines()
