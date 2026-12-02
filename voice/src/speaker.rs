@@ -59,11 +59,16 @@ const CAPTURE_TAIL: Duration = Duration::from_millis(400);
 const ECHO_TRANSCRIPT_WINDOW: Duration = Duration::from_secs(8);
 
 impl State {
-    fn remember_answer_start(&mut self, text: &str, starts_answer: bool) {
-        if starts_answer {
+    fn record_audio(&mut self, at: Instant, first_audio: bool) {
+        self.last_audio = Some(at);
+        if first_audio {
             self.last_answer_prefix.clear();
         }
-        let sentence = policy::normalize(text);
+    }
+
+    fn complete_sentence(&mut self, text: String) {
+        let sentence = policy::normalize(&text);
+        self.completed.push(text);
         if sentence.is_empty() {
             return;
         }
@@ -266,6 +271,7 @@ impl Speech for Control {
         state
             .last_audio
             .is_some_and(|at| at.elapsed() < ECHO_TRANSCRIPT_WINDOW)
+            && !state.last_answer_prefix.is_empty()
             && policy::matches_prefix(&state.last_answer_prefix, transcript)
     }
 
@@ -1119,10 +1125,7 @@ impl Control {
                 let now = Instant::now();
                 {
                     let mut state = lock(&self.state.0);
-                    state.last_audio = Some(now);
-                    if state.generation == job.id && first && index == 0 {
-                        state.remember_answer_start(&text, first_audio);
-                    }
+                    state.record_audio(now, first_audio);
                     state
                         .recent
                         .retain(|(at, _)| at.elapsed() < Duration::from_millis(400));
@@ -1144,13 +1147,13 @@ impl Control {
                 );
                 if index == 0 && first {
                     diagnostic("sentence_first_write", json!({"generation":job.generation}));
-                    if first_audio {
-                        first_audio = false;
-                        diagnostic(
-                            "first_audio",
-                            json!({"generation":job.generation,"profile":profile,"onset_ms":clip.onset_ms()}),
-                        );
-                    }
+                }
+                if first_audio {
+                    first_audio = false;
+                    diagnostic(
+                        "first_audio",
+                        json!({"generation":job.generation,"profile":profile,"onset_ms":clip.onset_ms()}),
+                    );
                 }
                 index = end;
                 next += Duration::from_secs_f64(chunk.len() as f64 / rate as f64);
@@ -1163,7 +1166,10 @@ impl Control {
             }
             due = Some(next);
             if last {
-                lock(&self.state.0).completed.push(text);
+                let mut state = lock(&self.state.0);
+                if state.generation == job.id {
+                    state.complete_sentence(text);
+                }
             }
         }
         drop(player);
@@ -1250,26 +1256,32 @@ mod tests {
         let speaker = control(Profiles::default());
         {
             let mut state = lock(&speaker.state.0);
-            state.remember_answer_start("Only one.", true);
-            state.remember_answer_start("It works.", false);
-            state.last_audio = Instant::now().checked_sub(CAPTURE_TAIL);
+            let at = Instant::now().checked_sub(CAPTURE_TAIL).unwrap();
+            state.record_audio(at, true);
+        }
+        assert!(!speaker.matches_playback_prefix("Only one of these"));
+        {
+            let mut state = lock(&speaker.state.0);
+            state.complete_sentence("Only one of these works.".into());
+            state.complete_sentence("It works for me.".into());
         }
         speaker.hush();
         assert!(!speaker.deaf());
-        assert!(speaker.matches_playback_prefix("Only one, it"));
-        assert!(!speaker.matches_playback_prefix("On"));
-        assert!(!speaker.matches_playback_prefix("It works"));
+        assert!(speaker.matches_playback_prefix("Only one of these works, it"));
+        assert!(!speaker.matches_playback_prefix("Only one of the"));
+        assert!(!speaker.matches_playback_prefix("It works for me"));
 
         {
             let mut state = lock(&speaker.state.0);
-            state.remember_answer_start("All right, Jesse.", true);
-            state.last_audio = Some(Instant::now());
+            state.record_audio(Instant::now(), true);
         }
         assert!(speaker.deaf());
-        assert!(speaker.matches_playback_prefix("ALL"));
-        assert!(!speaker.matches_playback_prefix("Only"));
+        assert!(!speaker.matches_playback_prefix("Only one of these"));
+        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
+        lock(&speaker.state.0).complete_sentence("All right Jesse, here it is.".into());
+        assert!(speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
         lock(&speaker.state.0).last_audio = Instant::now().checked_sub(ECHO_TRANSCRIPT_WINDOW);
-        assert!(!speaker.matches_playback_prefix("ALL"));
+        assert!(!speaker.matches_playback_prefix("ALL RIGHT JESSE HERE"));
     }
 
     #[test]

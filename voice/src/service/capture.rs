@@ -16,7 +16,8 @@ pub fn devices() -> Result<Value> {
 pub fn device_report(args: &crate::Args) -> Result<Value> {
     let devices = devices()?;
     let list = source_list(&devices)?;
-    let selection = source(args, list);
+    let configured = configured_source(args);
+    let selection = select_source(list, configured.as_deref(), default_source);
     let sources: Vec<_> = list.iter().filter_map(source_name).collect();
     let (selected, aec, warning) = match selection {
         Ok(route) => (Some(route.name), route.aec, route.warning),
@@ -60,12 +61,11 @@ fn aec_report(aec: bool) -> &'static str {
     }
 }
 
-fn source<'a>(args: &crate::Args, list: &'a [Value]) -> Result<CaptureRoute<'a>> {
-    let configured = std::env::var("TOHRU_VOICE_SOURCE")
+fn configured_source(args: &crate::Args) -> Option<String> {
+    std::env::var("TOHRU_VOICE_SOURCE")
         .ok()
         .filter(|s| !s.is_empty())
-        .or_else(|| (!args.source.is_empty()).then(|| args.source.clone()));
-    select_source(list, configured.as_deref(), default_source)
+        .or_else(|| (!args.source.is_empty()).then(|| args.source.clone()))
 }
 
 fn default_source() -> Result<String> {
@@ -87,7 +87,7 @@ fn select_source<'a>(
         list.iter()
             .filter_map(|device| Some((source_name(device)?, device)))
     };
-    let named = |name| sources().find(|(source, _)| *source == name);
+    let named = |name: &str| sources().find(|(source, _)| *source == name);
     if let Some((name, device)) = configured.and_then(named) {
         return Ok(CaptureRoute {
             name,
@@ -101,7 +101,12 @@ fn select_source<'a>(
     if let Some(name) = configured {
         warnings.push(format!("Configured voice source {name:?} is unavailable"));
     }
-    let selected = match default() {
+    let aec = named("tohru-echo-cancel-source")
+        .filter(|(_, device)| !monitor(device))
+        .or_else(|| {
+            sources().find(|(name, device)| name.contains("echo-cancel") && !monitor(device))
+        });
+    let selected = aec.or_else(|| match default() {
         Ok(name) => match named(&name) {
             Some(source) if !monitor(source.1) => Some(source),
             Some(_) => {
@@ -119,7 +124,7 @@ fn select_source<'a>(
             ));
             None
         }
-    };
+    });
     let Some((name, device)) = selected.or_else(|| sources().find(|(_, device)| !monitor(device)))
     else {
         warnings.push("No input source available for voice capture".into());
@@ -264,22 +269,73 @@ fn locked(path: &Path) -> bool {
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared).is_err()
 }
 
+struct ActiveCapture {
+    _child: OwnedChild,
+    on_fallback: bool,
+}
+
 fn start_capture(
-    args: &crate::Args,
+    configured: Option<&str>,
     voice: &mut Voice,
     sender: mpsc::SyncSender<Input>,
     epoch: u64,
-) -> Result<(OwnedChild, thread::JoinHandle<()>)> {
+) -> Result<(ActiveCapture, thread::JoinHandle<()>)> {
     let devices = devices()?;
-    let route = source(args, source_list(&devices)?)?;
+    let route = select_source(source_list(&devices)?, configured, default_source)?;
     if let Some(warning) = &route.warning {
         log(warning);
     }
-    let capture = capture(sender, epoch, route.name)?;
+    let (child, reader) = capture(sender, epoch, route.name)?;
     voice.aec = route.aec;
     emit(json!({"event":"listening","on":true,"source":route.name,"aec":aec_report(route.aec)}));
     diagnostic("capture_start", json!({"aec":route.aec}));
-    Ok(capture)
+    let on_fallback = configured.is_some_and(|name| name != route.name);
+    Ok((
+        ActiveCapture {
+            _child: child,
+            on_fallback,
+        },
+        reader,
+    ))
+}
+
+struct PreferredSourceProbe {
+    next: Instant,
+    worker: Option<thread::JoinHandle<(u64, bool)>>,
+}
+
+impl PreferredSourceProbe {
+    fn returned(
+        &mut self,
+        preferred: Option<&str>,
+        epoch: u64,
+        check: impl FnOnce(&str) -> bool + Send + 'static,
+    ) -> bool {
+        if let Some(worker) = self.worker.take_if(|worker| worker.is_finished())
+            && worker
+                .join()
+                .is_ok_and(|(id, available)| id == epoch && available)
+            && preferred.is_some()
+        {
+            return true;
+        }
+        if let Some(name) = preferred
+            && self.worker.is_none()
+            && Instant::now() >= self.next
+        {
+            let name = name.to_owned();
+            self.worker = Some(thread::spawn(move || (epoch, check(&name))));
+            self.next = Instant::now() + Duration::from_secs(2);
+        }
+        false
+    }
+}
+
+fn source_available(name: &str) -> bool {
+    devices().is_ok_and(|devices| {
+        source_list(&devices)
+            .is_ok_and(|list| list.iter().any(|device| source_name(device) == Some(name)))
+    })
 }
 
 const TOOLS: [&str; 4] = ["parec", "pacat", "pactl", "espeak-ng"];
@@ -405,13 +461,19 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
             std::env::var_os("XDG_RUNTIME_DIR").map(|p| PathBuf::from(p).join("tohru-lock.lock"))
         })
         .unwrap_or_default();
-    let mut capture_child = None;
+    let configured = configured_source(args);
+    let mut capture_child: Option<ActiveCapture> = None;
+    let mut preferred = PreferredSourceProbe {
+        next: Instant::now(),
+        worker: None,
+    };
     let mut readers = Vec::new();
     let mut epoch = 0;
     let mut retry = Instant::now();
     let mut lock_check = Instant::now() - Duration::from_secs(2);
     let result = (|| -> Result<()> {
         while !stop.load(Ordering::Relaxed) && !crate::protocol::closed() {
+            voice.expire_interruption(Instant::now());
             voice.playback_changed();
             readers.retain(|reader: &thread::JoinHandle<()>| !reader.is_finished());
             if lock_check.elapsed() >= Duration::from_secs(2) {
@@ -431,8 +493,16 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
                     emit(json!({"event":"paused","reason":if paused{"locked"}else{""}}));
                 }
             }
+            let fallback = capture_child.as_ref().filter(|capture| capture.on_fallback);
+            if preferred.returned(fallback.and(configured.as_deref()), epoch, source_available) {
+                voice.capture_lost();
+                capture_child.take();
+                epoch += 1;
+                emit(json!({"event":"listening","on":false}));
+                retry = Instant::now();
+            }
             if capture_child.is_none() && !voice.paused && Instant::now() >= retry {
-                match start_capture(args, voice, sender.clone(), epoch) {
+                match start_capture(configured.as_deref(), voice, sender.clone(), epoch) {
                     Ok((child, reader)) => {
                         capture_child = Some(child);
                         readers.push(reader);
@@ -452,10 +522,9 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
                 }
                 Ok(Input::CaptureEnd(id)) => {
                     if id == epoch {
+                        voice.capture_lost();
                         capture_child.take();
                         epoch += 1;
-                        voice.vad.reset();
-                        voice.reset();
                         emit(json!({"event":"listening","on":false}));
                         emit(json!({"event":"error","message":"the microphone stream ended"}));
                         retry = Instant::now() + Duration::from_secs(2);
@@ -478,6 +547,9 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
     for reader in readers {
         let _ = reader.join();
     }
+    if let Some(worker) = preferred.worker.take() {
+        let _ = worker.join();
+    }
     result
 }
 
@@ -490,7 +562,6 @@ mod tests {
         let devices = json!([
             {"name":"headphones.monitor"},
             {"name":"renamed-monitor","monitor_source":"headphones"},
-            {"name":"echo-cancel-input","driver":"module-echo-cancel.c"},
             {"name":"default-mic"}
         ]);
         let list = source_list(&devices).unwrap();
@@ -499,8 +570,7 @@ mod tests {
         assert!(route.warning.is_none());
 
         let route = select_source(list, None, || Ok("headphones.monitor".into())).unwrap();
-        assert_eq!(route.name, "echo-cancel-input");
-        assert!(route.aec);
+        assert_eq!(route.name, "default-mic");
         assert!(
             route
                 .warning
@@ -509,6 +579,27 @@ mod tests {
         );
         assert!(select_source(&list[..2], None, || Ok("headphones.monitor".into())).is_err());
         assert!(select_source(&list[..2], None, || anyhow::bail!("no default")).is_err());
+    }
+
+    #[test]
+    fn automatic_capture_prefers_the_installed_echo_cancel_input() {
+        let devices = json!([
+            {"name":"echo-cancel-sink.monitor"},
+            {"name":"echo-cancel-monitor","monitor_source":"headphones"},
+            {"name":"default-mic"},
+            {"name":"tohru-echo-cancel-source","driver":"module-echo-cancel.c"}
+        ]);
+        let list = source_list(&devices).unwrap();
+        let route = select_source(list, None, || panic!("AEC input is present")).unwrap();
+        assert_eq!(route.name, "tohru-echo-cancel-source");
+        assert!(route.aec);
+        let route = select_source(list, Some("default-mic"), || {
+            panic!("explicit input is present")
+        })
+        .unwrap();
+        assert_eq!(route.name, "default-mic");
+        let route = select_source(&list[..3], None, || Ok("default-mic".into())).unwrap();
+        assert_eq!(route.name, "default-mic");
     }
 
     #[test]
@@ -537,6 +628,34 @@ mod tests {
                 .unwrap()
                 .contains("explicitly set to playback monitor")
         );
+    }
+
+    #[test]
+    fn reclaim_only_restarts_the_fallback_that_requested_the_probe() {
+        fn probe(preferred: Option<&str>, available: bool) -> PreferredSourceProbe {
+            let mut probe = PreferredSourceProbe {
+                next: Instant::now(),
+                worker: None,
+            };
+            assert!(!probe.returned(preferred, 1, move |name| {
+                assert_eq!(name, "configured-mic");
+                available
+            }));
+            let worker = probe.worker.as_ref().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !worker.is_finished() {
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            }
+            probe
+        }
+
+        let preferred = Some("configured-mic");
+        let no_probe = |_: &str| panic!("no new probe is due");
+        assert!(!probe(preferred, false).returned(preferred, 1, no_probe));
+        assert!(!probe(preferred, true).returned(preferred, 2, no_probe));
+        assert!(!probe(preferred, true).returned(None, 1, no_probe));
+        assert!(probe(preferred, true).returned(preferred, 1, no_probe));
     }
 
     #[test]

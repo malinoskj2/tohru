@@ -7,7 +7,7 @@ impl Voice {
         let probability = self.vad.probability(frame)?;
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32).sqrt();
         self.last_vad = (probability, rms);
-        if self.was_playing && !self.barge_pending {
+        if self.was_playing && self.barge_check.is_none() {
             if probability >= 0.5 {
                 self.suppression("playback", probability, rms);
             }
@@ -32,8 +32,10 @@ impl Voice {
             if self.barge_ms >= 200 {
                 diagnostic("interruption_detected", json!({}));
                 self.barge_ms = 0;
-                self.barge_pending = true;
-                self.barge_decide_ms = 0;
+                self.barge_check = Some(BargeCheck {
+                    deadline: Instant::now() + BARGE_DECISION_TIMEOUT,
+                    audio_ms: 0,
+                });
                 self.speaker.pause();
                 self.extend();
                 self.begin();
@@ -113,7 +115,7 @@ impl Voice {
         // yields words must not silence speech. Barge-in waits for the same
         // non-backchannel words before it confirms, so the speaker's own pause
         // covers the gap and a backchannel can still resume.
-        let backchannel_barge = self.barge_pending && policy::backchannel(&partial);
+        let backchannel_barge = self.barge_check.is_some() && policy::backchannel(&partial);
         if self.hearing_eligible
             && !self.hearing
             && !partial.trim().is_empty()
@@ -133,11 +135,11 @@ impl Voice {
                 json!({"event":"transcript","text":visible.chars().take(240).collect::<String>(),"final":false}),
             );
         }
-        if self.barge_pending {
-            self.barge_decide_ms += 32;
+        if let Some(check) = &mut self.barge_check {
+            check.audio_ms += 32;
             if !policy::backchannel(&partial) {
                 self.confirm_barge();
-            } else if self.barge_decide_ms >= 1000 {
+            } else if Duration::from_millis(u64::from(check.audio_ms)) >= BARGE_DECISION_TIMEOUT {
                 self.end_turn();
                 return Ok(());
             }
@@ -191,7 +193,7 @@ impl Voice {
             }
             if self.semantic
                 && !self.spotting
-                && !self.barge_pending
+                && self.barge_check.is_none()
                 && !self.candidate(&partial).is_empty()
             {
                 let request = self.candidate(&partial);
@@ -234,8 +236,7 @@ impl Voice {
     }
 
     pub(super) fn confirm_barge(&mut self) {
-        self.barge_pending = false;
-        self.barge_decide_ms = 0;
+        self.barge_check = None;
         let spoken = self.speaker.spoken();
         self.generation = Value::Null;
         self.speech_job = None;
@@ -292,7 +293,7 @@ impl Voice {
     }
 
     pub(super) fn end_turn(&mut self) {
-        let pending = self.barge_pending;
+        let pending = self.barge_check.is_some();
         let mut draft = self.draft.clone();
         self.final_speech_ms = self.speech_ms;
         diagnostic(
@@ -300,19 +301,15 @@ impl Voice {
             json!({"turn_id":self.turn_id,"last_speech_ns":self.last_speech_ns}),
         );
         let mut transcript = self.asr.finish();
-        if !transcript.trim().is_empty() {
+        if !pending && !transcript.trim().is_empty() {
             transcript = self.high_transcript(transcript);
         }
         if self.speaker.matches_playback_prefix(&transcript) {
             diagnostic("transcript_suppressed", json!({"reason":"playback_prefix"}));
-            self.discard();
-            self.reset();
+            self.discard_interruption();
             if !self.display.is_empty() {
                 self.display.clear();
                 emit(json!({"event":"transcript","text":"","final":false}));
-            }
-            if pending {
-                self.speaker.resume();
             }
             return;
         }
@@ -346,9 +343,7 @@ impl Voice {
         );
         if pending {
             if policy::backchannel(&transcript) {
-                self.discard();
-                self.reset();
-                self.speaker.resume();
+                self.discard_interruption();
                 return;
             }
             self.confirm_barge();

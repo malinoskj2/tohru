@@ -32,6 +32,12 @@ use std::{
 const SETTLE_MS: u32 = 352;
 const SETTLE_CAP_MS: u32 = 2496;
 const HIGH_ASR_TIMEOUT: Duration = Duration::from_secs(3);
+const BARGE_DECISION_TIMEOUT: Duration = Duration::from_secs(1);
+
+struct BargeCheck {
+    deadline: Instant,
+    audio_ms: u32,
+}
 
 // The acknowledgement drafted for a partial request; the bar keeps its line ready.
 struct AckDraft {
@@ -156,8 +162,7 @@ pub struct Voice {
     turn_id: String,
     display: String,
     barge_ms: u32,
-    barge_pending: bool,
-    barge_decide_ms: u32,
+    barge_check: Option<BargeCheck>,
     echo_coupling: f32,
     aec: bool,
     generation: Value,
@@ -224,8 +229,7 @@ impl Voice {
             turn_id: String::new(),
             display: String::new(),
             barge_ms: 0,
-            barge_pending: false,
-            barge_decide_ms: 0,
+            barge_check: None,
             echo_coupling: 1.,
             aec: false,
             generation: Value::Null,
@@ -274,8 +278,7 @@ impl Voice {
         self.turn_checked = false;
         self.turn_complete = None;
         self.barge_ms = 0;
-        self.barge_pending = false;
-        self.barge_decide_ms = 0;
+        self.barge_check = None;
         self.draft.clear();
         self.draft_count = 0;
         if let Some(ack) = self.ack.take() {
@@ -301,6 +304,31 @@ impl Voice {
             self.draft.clear();
             emit(json!({"event":"draft_cancel"}));
         }
+    }
+
+    fn discard_interruption(&mut self) {
+        let pending = self.barge_check.is_some();
+        self.discard();
+        self.reset();
+        if pending {
+            self.speaker.resume();
+        }
+    }
+
+    fn expire_interruption(&mut self, now: Instant) {
+        if self
+            .barge_check
+            .as_ref()
+            .is_some_and(|check| now >= check.deadline)
+        {
+            self.end_turn();
+        }
+    }
+
+    fn capture_lost(&mut self) {
+        self.vad.reset();
+        self.echo_coupling = 1.;
+        self.discard_interruption();
     }
 
     fn candidate(&self, text: &str) -> String {
@@ -329,7 +357,7 @@ impl Voice {
             return;
         }
         if self.spotting
-            || self.barge_pending
+            || self.barge_check.is_some()
             || self.thinking
             || self.draft_count >= 2
             || !self.draft.is_empty()
@@ -355,7 +383,7 @@ impl Voice {
     /// Asks for an acknowledgement of the request so far once the owner pauses, so the line is
     /// ready when the endpoint fires; a changed partial cancels it.
     fn maybe_ack(&mut self, partial: &str) {
-        if self.spotting || self.barge_pending || self.thinking || self.ack.is_some() {
+        if self.spotting || self.barge_check.is_some() || self.thinking || self.ack.is_some() {
             return;
         }
         if self.ack_count >= 2 || self.turn_complete == Some(false) {

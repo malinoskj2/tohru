@@ -155,10 +155,11 @@ recognition or a measured acoustic onset.
 ## Microphone and transcript
 
 **Settings → System → Microphone** cycles PulseAudio and PipeWire source names.
-An empty setting uses the audio server's default input. If the default is
-unavailable or is a playback monitor, Tohru warns and tries another input. Tohru
-opens a playback monitor only if you select it explicitly. If a configured input
-is unplugged, capture reselects an available input.
+An empty setting prefers an echo-cancel input when available and otherwise uses
+the audio server's default input. If the default is unavailable or is a playback
+monitor, Tohru warns and tries another input. Tohru opens a playback monitor only
+if you select it explicitly. When a configured input disconnects, Tohru selects
+an available input and returns to the configured one when it reconnects.
 Set `assistant.voice_source` through `tohru config set` or set
 `programs.tohru.assistant.voice.source` in Home Manager. `TOHRU_VOICE_SOURCE`
 takes precedence.
@@ -173,8 +174,10 @@ playback reference route require separate tests.
 
 Playback blocks ordinary wake and recognition during speech and for 400 ms
 after audio is sent to the player. Barge-in can still check for an interruption
-above the echo threshold. Recognition drops text that matches the opening words
-of the last answer within eight seconds of its last audio.
+above the echo threshold. An unconfirmed interruption ends after one second or
+when capture disconnects. For eight seconds after playback, recognition can drop
+a transcript of four or more words that matches the opening of the completed
+speech. Short requests and common interruption commands remain eligible.
 
 The dragon shows at most 240 characters of a wake-accepted live transcript, never
 unrelated pre-wake chatter. Final text lingers five seconds; conversation end,

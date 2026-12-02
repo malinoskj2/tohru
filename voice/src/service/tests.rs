@@ -712,8 +712,8 @@ fn playback_and_its_tail_keep_wake_audio_out_of_the_models() {
 #[test]
 fn playback_prefixes_never_barge_or_start_a_turn() {
     for (answer, echo) in [
-        ("only a subset is available", "ONLY."),
-        ("all right jesse i checked", "All"),
+        ("only a subset is available", "ONLY A SUBSET IS AVAILABLE."),
+        ("all right jesse i checked", "All right Jesse I"),
     ] {
         let mut rig = rig(&[echo], echo);
         rig.speaker.0.borrow_mut().playback_prefix = answer.into();
@@ -740,6 +740,64 @@ fn playback_prefixes_never_barge_or_start_a_turn() {
 }
 
 #[test]
+fn matching_short_commands_still_barge_and_start_turns() {
+    for command in ["STOP", "Stop now", "Stop the build now", "Wait a moment"] {
+        let mut rig = rig(&[command], command);
+        rig.speaker.0.borrow_mut().playback_prefix =
+            format!("{} before restarting", policy::normalize(command));
+        barge(&mut rig);
+        rig.step(0.1);
+        assert_eq!(rig.spoken().hushed, 1, "{command}");
+        assert!(names(&captured()).iter().any(|event| event == "barge"));
+
+        rig.vad.set(0.);
+        for _ in 0..25 {
+            rig.step(0.);
+        }
+        assert!(names(&captured()).iter().any(|event| event == "turn"));
+
+        rig.speak(8, 35);
+        assert!(names(&captured()).iter().any(|event| event == "turn"));
+    }
+}
+
+#[test]
+fn capture_loss_immediately_resumes_an_unconfirmed_barge_in() {
+    let mut rig = rig(&[""], "");
+    barge(&mut rig);
+    assert_eq!(rig.spoken().pauses, 1);
+    rig.voice.capture_lost();
+    assert!(rig.voice.barge_check.is_none());
+    assert!(!rig.voice.in_speech);
+    assert_eq!(rig.spoken().resumes, 1);
+    rig.voice.capture_lost();
+    assert_eq!(rig.spoken().resumes, 1);
+}
+
+#[test]
+fn the_barge_pause_expires_even_when_pcm_stops_arriving() {
+    let mut rig = rig(&[""], "");
+    barge(&mut rig);
+    let deadline = rig.voice.barge_check.as_ref().unwrap().deadline;
+    rig.voice.expire_interruption(Instant::now());
+    assert_eq!(rig.spoken().resumes, 0);
+    rig.voice.expire_interruption(deadline);
+    assert_eq!(rig.spoken().resumes, 1);
+    assert!(rig.voice.barge_check.is_none());
+}
+
+#[test]
+fn the_barge_deadline_accepts_a_final_only_stop() {
+    let mut rig = rig(&[""], "STOP");
+    rig.speaker.0.borrow_mut().playback_prefix = "stop the build before restarting".into();
+    barge(&mut rig);
+    let deadline = rig.voice.barge_check.as_ref().unwrap().deadline;
+    rig.voice.expire_interruption(deadline);
+    assert_eq!((rig.spoken().hushed, rig.spoken().resumes), (1, 0));
+    assert!(names(&captured()).iter().any(|event| event == "turn"));
+}
+
+#[test]
 fn aec_uses_a_flat_barge_threshold() {
     let mut rig = rig(&["WAIT"], "WAIT");
     rig.vad.set(0.9);
@@ -754,7 +812,7 @@ fn aec_uses_a_flat_barge_threshold() {
         rig.step(0.08);
     }
     assert_eq!(rig.spoken().pauses, 1);
-    assert!(rig.voice.barge_pending);
+    assert!(rig.voice.barge_check.is_some());
 }
 
 #[test]
@@ -796,12 +854,12 @@ fn pause_then_resume_on_noise_and_backchannels() {
         assert_eq!((rig.spoken().pauses, rig.spoken().hushed), (1, 0), "{word}");
         assert!(rig.asr.fed() >= 30);
         for _ in 0..35 {
-            if !rig.voice.barge_pending {
+            if rig.voice.barge_check.is_none() {
                 break;
             }
             rig.step(0.1);
         }
-        assert!(!rig.voice.barge_pending, "{word}");
+        assert!(rig.voice.barge_check.is_none(), "{word}");
         assert_eq!(
             (rig.spoken().resumes, rig.spoken().hushed),
             (1, 0),
@@ -827,7 +885,7 @@ fn pause_then_barge_on_real_words() {
     assert_eq!(rig.spoken().hushed, 0);
     rig.step(0.1);
     assert_eq!(rig.spoken().hushed, 1);
-    assert!(!rig.voice.barge_pending);
+    assert!(rig.voice.barge_check.is_none());
     rig.vad.set(0.);
     for _ in 0..35 {
         if !rig.voice.in_speech {

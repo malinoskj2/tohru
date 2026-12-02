@@ -44,11 +44,22 @@ pub fn normalize(text: &str) -> String {
 }
 
 pub(crate) fn matches_prefix(normalized_answer: &str, transcript: &str) -> bool {
+    let tokens = words(transcript);
+    let interruption = tokens
+        .iter()
+        .map(String::as_str)
+        .find(|word| !FILLERS.contains(word) && !WAKE.contains(word) && *word != "please")
+        .is_some_and(|word| {
+            ["stop", "wait", "hold", "pause", "cancel", "hush", "no"].contains(&word)
+        });
+    if tokens.len() < 4 || interruption || explicit_hold(transcript) || explicit_handoff(transcript)
+    {
+        return false;
+    }
     let transcript = normalize(transcript);
-    !transcript.is_empty()
-        && normalized_answer
-            .strip_prefix(&transcript)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    normalized_answer
+        .strip_prefix(&transcript)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 pub fn sentence(text: &str) -> String {

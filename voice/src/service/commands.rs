@@ -79,7 +79,7 @@ impl Voice {
                 self.last_turn.clear();
                 self.pending.clear();
                 if !text.is_empty() && !self.paused {
-                    if self.in_speech && !self.barge_pending {
+                    if self.in_speech && self.barge_check.is_none() {
                         self.discard();
                         self.reset();
                     }
@@ -97,8 +97,7 @@ impl Voice {
             "hush" => {
                 self.generation = Value::Null;
                 self.speech_job = None;
-                self.barge_pending = false;
-                self.barge_decide_ms = 0;
+                self.barge_check = None;
                 self.speaker.hush();
             }
             "thinking" => {
