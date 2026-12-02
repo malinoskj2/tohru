@@ -481,7 +481,7 @@ class LockWrapper(unittest.TestCase):
         tools = self.path / "bin"
         tools.mkdir()
         # No busctl: the test never touches logind's LockedHint.
-        for tool in ("bash", "flock", "sleep", "dirname", "readlink", "python3", "env", "cat", "pgrep", "id", "sha256sum", "cut", "rm"):
+        for tool in ("bash", "flock", "sleep", "dirname", "readlink", "python3", "env", "cat", "sha256sum", "cut", "rm"):
             found = shutil.which(tool)
             if found:
                 (tools / tool).symlink_to(found)
@@ -539,19 +539,6 @@ class LockWrapper(unittest.TestCase):
             result, runs = self.lock(EXITS="0")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(runs, [])
-
-    def test_running_tells_whether_a_locker_runs_without_starting_one(self):
-        if not (self.path / "bin" / "pgrep").exists():
-            self.skipTest("pgrep (procps) is not on PATH")
-        running = lambda: subprocess.run([str(ROOT / "bin/tohru-lock"), "--running"], env=self.env, timeout=10).returncode
-        self.assertEqual(running(), 1)
-        locker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--scene", "x", "--answer-as", "tohru-lock"])
-        self.addCleanup(locker.kill)
-        self.assertEqual(running(), 0)
-        locker.kill()
-        locker.wait()
-        self.assertEqual(running(), 1)
-        self.assertFalse(self.runs.exists())
 
     def test_without_required_flock_it_reports_failure_before_lock_start(self):
         (self.path / "bin" / "flock").unlink(missing_ok=True)

@@ -8,10 +8,9 @@ if [[ -n ${TOHRU_SHELL_DIR:-} ]]; then
     styled=$TOHRU_SHELL_DIR/lock/lock.plm
     plain=$TOHRU_SHELL_DIR/lock/plain.plm
 fi
-# For hypridle's listeners: whether a locker runs. It reads the process list, since probing
-# the flock would make a locker starting at that moment think another one holds the session.
+# For hypridle's listeners: require a live lock in the current session.
 if [[ ${1:-} == --running ]]; then
-    exec pgrep -u "$(id -u)" -f -- '--answer-as tohru-lock( |$)' >/dev/null
+    exec "$root/bin/tohru-session-action" held
 fi
 [[ -n ${XDG_RUNTIME_DIR:-} && -d $XDG_RUNTIME_DIR ]] || { printf 'tohru-lock: XDG_RUNTIME_DIR is not set\n' >&2; exit 2; }
 

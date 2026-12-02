@@ -1,0 +1,117 @@
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1219,6 +1219,12 @@
+             if let Some(p) = e.placed.iter_mut().find(|p| p.id == self.0) {
+                 p.scale = scale;
+             }
++            if let Some(c) = LOCKS.get()
++                && let Ok(mut engaged) = c.engaged.lock()
++                && let Some(face) = engaged.as_mut().and_then(|lock| lock.faces.iter_mut().find(|f| f.id == self.0))
++            {
++                face.scale = scale;
++            }
+             let _ = e.to_render.send(ToRender::Scale(self.0, scale));
+         }
+     }
+@@ -1531,6 +1537,7 @@
+     _fractional_scale: Option<WpFractionalScaleV1>,
+     name: String,
+     mhz: i32,
++    scale: f32,
+     /// Where it looks on the plane: the scene's origin minus whatever is needed
+     /// for its box to end up centred. It's known when configuring it.
+     view_origin: (f32, f32),
+@@ -1609,7 +1616,7 @@
+     let id = next_surface_id();
+     let surface = lock.create_lock_surface(wl, output, &c.qh);
+     if !shows && c.shm.is_some() {
+-        return LockFace { id, pending: None, viewport: None, _fractional_scale: None, name: name.to_string(), mhz, view_origin: (-1e7, -1e7), cover: Some(None), output: output.clone(), surface };
++        return LockFace { id, pending: None, viewport: None, _fractional_scale: None, name: name.to_string(), mhz, scale: 1.0, view_origin: (-1e7, -1e7), cover: Some(None), output: output.clone(), surface };
+     }
+     let viewport = c.viewporter.as_ref().map(|v| v.get_viewport(surface.wl_surface(), &c.qh, Silent));
+     let fractional_scale = c.fractional_scales.as_ref().map(|m| m.get_fractional_scale(surface.wl_surface(), &c.qh, ScaleFor(id)));
+@@ -1621,7 +1628,7 @@
+             })
+             .ok()
+     };
+-    LockFace { id, pending: paints, viewport, _fractional_scale: fractional_scale, name: name.to_string(), mhz, view_origin: origin, cover: None, output: output.clone(), surface }
++    LockFace { id, pending: paints, viewport, _fractional_scale: fractional_scale, name: name.to_string(), mhz, scale: 1.0, view_origin: origin, cover: None, output: output.clone(), surface }
+ }
+
+ /// Which monitors show the scene, by the lock's `screens:`.
+@@ -2314,10 +2321,18 @@
+         let _ = self.to_render.send(ToRender::LockScreen(true));
+     }
+     /// It didn't grant it —there's already another locker—, or it has ended it.
+-    fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: smithay_client_toolkit::session_lock::SessionLock) {
+-        eprintln!("lock   · the compositor did not grant the lock, or ended it: is another locker running?");
++    fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, lock: smithay_client_toolkit::session_lock::SessionLock) {
++        if lock.is_locked() {
++            println!("lock   · the compositor ended the lock");
++        } else {
++            eprintln!("lock   · the compositor did not grant the lock");
++        }
+         crate::tohru_lock::finished();
+         let _ = self.to_render.send(ToRender::LockScreen(false));
++        if crate::tohru_lock::locker() {
++            // Start bounded shutdown even when a sleeping output stalls the renderer.
++            crate::quit_from_scene();
++        }
+     }
+     fn configure(
+         &mut self,
+@@ -2356,17 +2371,20 @@
+         // Its box, centred on THIS monitor: what's left over around it is also
+         // seen, so the background is painted large and each monitor shows its own part.
+         face.view_origin = (origin.0 - (size.0 as f32 - bounds.0 as f32) / 2.0, origin.1 - (size.1 as f32 - bounds.1 as f32) / 2.0);
++        let view = gpu::View { surface: which, popup: None, origin: face.view_origin, size: (size.0 as f32, size.1 as f32) };
+         if let Some(paints) = face.pending.take() {
+             let _ = self.to_render.send(ToRender::Sheet(Box::new(gpu::NewSheet {
+                 id: face.id,
+                 target: gpu::Target::Surface(paints),
+                 window: Box::new(WaylandWindow { wl: face.surface.wl_surface().clone(), compositor: self.compositor.clone(), cursors: self.cursors.clone(), serial: self.serial.clone(), layer: None, qh: self.qh.clone(), id: face.id, effect: Mutex::new(None), backdrop: None, shown: Default::default() }),
+-                scale: 1.0,
++                scale: face.scale,
+                 size,
+                 mhz: face.mhz,
+                 name: format!("{} (lock)", face.name),
+-                view: gpu::View { surface: which, popup: None, origin: face.view_origin, size: (size.0 as f32, size.1 as f32) },
++                view,
+             })));
++        } else {
++            let _ = self.to_render.send(ToRender::LockView(face.id, view));
+         }
+     }
+ }
+diff --git a/src/render.rs b/src/render.rs
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -1270,9 +1270,13 @@
+                     if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
+                         facts[k] = if held { 1.0 } else { 0.0 };
+                     }
+-                    // A locker the compositor turned away, or whose lock it ended, has nothing left to do.
+-                    if !held && crate::tohru_lock::locker() {
+-                        crate::quit_from_scene();
++                }
++                ToRender::LockView(id, view) => {
++                    if let (Some(g), Some(l)) = (&gpu, sheets.iter_mut().find(|l| l.id == id))
++                        && (l.view.size != view.size || l.view.origin != view.origin)
++                    {
++                        l.view = view;
++                        g.reconfigure(l, size);
+                     }
+                 }
+                 ToRender::PopupClosed(k) => {
+diff --git a/src/scene.rs b/src/scene.rs
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -2461,6 +2461,7 @@
+     Scale(u32, f32),
+     /// A surface has changed size: a window someone is stretching.
+     SheetSize(u32, (f32, f32)),
++    LockView(u32, crate::gpu::View),
+     Command(Command),
+     /// The boundary: the logic tells what happens, and nothing more.
+     Fact(&'static str, f32),

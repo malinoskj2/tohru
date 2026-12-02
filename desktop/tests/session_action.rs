@@ -83,6 +83,36 @@ fn sleep_suspends_only_after_the_locker_confirms_a_fresh_challenge() {
 }
 
 #[test]
+fn held_checks_only_the_current_sessions_live_locker() {
+    let running = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let locker = locker(running.path(), true);
+    let running_check = |runtime: &Path| {
+        Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../bin/tohru-lock"))
+            .arg("--running")
+            .env("TOHRU_DESKTOP_TARGET", Path::new(ACTION).parent().unwrap())
+            .env("XDG_RUNTIME_DIR", runtime)
+            .env("WAYLAND_DISPLAY", "wayland-test")
+            .env("XDG_SESSION_ID", "")
+            .output()
+            .unwrap()
+    };
+    let isolated = running_check(other.path());
+    let held = running_check(running.path());
+    locker.join().unwrap();
+    let gone = running_check(running.path());
+    assert_eq!(
+        [
+            isolated.status.code(),
+            held.status.code(),
+            gone.status.code()
+        ],
+        [Some(1), Some(0), Some(1)]
+    );
+    assert!(isolated.stderr.is_empty() && held.stderr.is_empty() && gone.stderr.is_empty());
+}
+
+#[test]
 fn a_stale_reply_or_inactive_locker_never_suspends() {
     let runtime = tempfile::tempdir().unwrap();
     fake_systemctl(runtime.path(), "active");
