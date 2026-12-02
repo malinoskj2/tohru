@@ -111,6 +111,7 @@ struct Spoken {
     pauses: usize,
     resumes: usize,
     spoken: String,
+    playback_prefix: String,
     preloads: usize,
     unloads: usize,
 }
@@ -155,6 +156,10 @@ impl Speech for FakeSpeaker {
 
     fn deaf(&self) -> bool {
         self.0.borrow().quiet
+    }
+
+    fn matches_playback_prefix(&self, transcript: &str) -> bool {
+        policy::matches_prefix(&self.0.borrow().playback_prefix, transcript)
     }
 
     fn spoken(&self) -> String {
@@ -669,6 +674,69 @@ fn the_dragon_does_not_answer_its_own_echo() {
         rig.step(0.5);
     }
     assert!(!rig.voice.in_speech);
+}
+
+#[test]
+fn playback_and_its_tail_keep_wake_audio_out_of_the_models() {
+    let mut rig = build(&["TOHRU ONLY"], "TOHRU ONLY", Some(Some(1)));
+    rig.vad.set(0.9);
+    rig.step(0.15);
+    {
+        let mut speaker = rig.speaker.0.borrow_mut();
+        speaker.speaking = true;
+        speaker.echo = 0.2;
+    }
+    for _ in 0..20 {
+        rig.step(0.15);
+    }
+    {
+        let mut speaker = rig.speaker.0.borrow_mut();
+        speaker.speaking = false;
+        speaker.quiet = true;
+    }
+    for _ in 0..20 {
+        rig.step(0.15);
+    }
+    assert_eq!(rig.asr.fed(), 0);
+    assert_eq!(rig.spotter.as_ref().unwrap().0.borrow().fed, 0);
+    assert!(rig.voice.preroll.is_empty());
+    assert!(names(&captured()).is_empty());
+
+    rig.speaker.0.borrow_mut().quiet = false;
+    for _ in 0..3 {
+        rig.step(0.15);
+    }
+    assert!(rig.asr.fed() > 0);
+}
+
+#[test]
+fn playback_prefixes_never_barge_or_start_a_turn() {
+    for (answer, echo) in [
+        ("only a subset is available", "ONLY."),
+        ("all right jesse i checked", "All"),
+    ] {
+        let mut rig = rig(&[echo], echo);
+        rig.speaker.0.borrow_mut().playback_prefix = answer.into();
+        // A loud echo can cross the existing threshold and pause playback for a barge check.
+        barge(&mut rig);
+        rig.vad.set(0.);
+        for _ in 0..24 {
+            rig.step(0.);
+        }
+        assert_eq!((rig.spoken().resumes, rig.spoken().hushed), (1, 0));
+        assert!(events(&captured()).is_empty());
+
+        // A final-only echo arriving after the acoustic gate opens must also be dropped.
+        rig.speaker.0.borrow_mut().speaking = false;
+        rig.step(0.);
+        rig.swap(&[""], echo);
+        rig.speak(8, 35);
+        assert!(events(&captured()).is_empty());
+
+        rig.swap(&["ONLY IF WE HAVE TIME"], "ONLY IF WE HAVE TIME");
+        rig.speak(8, 35);
+        assert!(names(&captured()).iter().any(|event| event == "turn"));
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ impl Voice {
         let probability = self.vad.probability(frame)?;
         let rms = (frame.iter().map(|s| s * s).sum::<f32>() / WINDOW as f32).sqrt();
         self.last_vad = (probability, rms);
-        if self.speaker.speaking() && !self.barge_pending {
+        if self.was_playing && !self.barge_pending {
             if probability >= 0.5 {
                 self.suppression("playback", probability, rms);
             }
@@ -44,7 +44,6 @@ impl Voice {
             if probability >= 0.5 {
                 self.suppression("echo_cooldown", probability, rms);
             }
-            self.start_run = 0;
             return Ok(());
         }
         if !self.in_speech {
@@ -99,6 +98,11 @@ impl Voice {
             String::new()
         } else {
             self.asr.partial()
+        };
+        let partial = if self.speaker.matches_playback_prefix(&partial) {
+            String::new()
+        } else {
+            partial
         };
         // Loading takes seconds; starting at her name lets the request and the reply cover it.
         if !self.named && policy::wake_split(&partial).is_some() {
@@ -298,6 +302,19 @@ impl Voice {
         let mut transcript = self.asr.finish();
         if !transcript.trim().is_empty() {
             transcript = self.high_transcript(transcript);
+        }
+        if self.speaker.matches_playback_prefix(&transcript) {
+            diagnostic("transcript_suppressed", json!({"reason":"playback_prefix"}));
+            self.discard();
+            self.reset();
+            if !self.display.is_empty() {
+                self.display.clear();
+                emit(json!({"event":"transcript","text":"","final":false}));
+            }
+            if pending {
+                self.speaker.resume();
+            }
+            return;
         }
         if self.semantic && !pending {
             let request = self.candidate(&transcript);

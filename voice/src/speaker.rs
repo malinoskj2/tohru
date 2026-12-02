@@ -45,6 +45,7 @@ struct State {
     completed: Vec<String>,
     recent: Vec<(Instant, f32)>,
     last_audio: Option<Instant>,
+    last_answer_prefix: String,
     unload: bool,
     preload: bool,
     warning: String,
@@ -54,6 +55,25 @@ struct State {
 }
 
 const CACHEABLE: usize = 32;
+const CAPTURE_TAIL: Duration = Duration::from_millis(400);
+const ECHO_TRANSCRIPT_WINDOW: Duration = Duration::from_secs(8);
+
+impl State {
+    fn remember_answer_start(&mut self, text: &str, starts_answer: bool) {
+        if starts_answer {
+            self.last_answer_prefix.clear();
+        }
+        let sentence = policy::normalize(text);
+        if sentence.is_empty() {
+            return;
+        }
+        if !self.last_answer_prefix.is_empty() {
+            self.last_answer_prefix.push(' ');
+        }
+        self.last_answer_prefix.push_str(&sentence);
+    }
+}
+
 /// Streamed high-voice audio buffered before a sentence starts, so the worker stays ahead.
 const PREBUFFER_SECONDS: f64 = 0.36;
 
@@ -199,6 +219,7 @@ pub trait Speech {
     fn speaking(&self) -> bool;
     fn echo_level(&self) -> f32;
     fn deaf(&self) -> bool;
+    fn matches_playback_prefix(&self, transcript: &str) -> bool;
     fn spoken(&self) -> String;
     fn configure(&self, settings: Settings);
     fn unload(&self);
@@ -238,6 +259,14 @@ impl Speech for Control {
 
     fn deaf(&self) -> bool {
         Control::deaf(self)
+    }
+
+    fn matches_playback_prefix(&self, transcript: &str) -> bool {
+        let state = lock(&self.state.0);
+        state
+            .last_audio
+            .is_some_and(|at| at.elapsed() < ECHO_TRANSCRIPT_WINDOW)
+            && policy::matches_prefix(&state.last_answer_prefix, transcript)
     }
 
     fn spoken(&self) -> String {
@@ -493,7 +522,7 @@ impl Control {
         let state = lock(&self.state.0);
         state
             .last_audio
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(400))
+            .is_some_and(|at| at.elapsed() < CAPTURE_TAIL)
     }
 
     pub fn spoken(&self) -> String {
@@ -1038,6 +1067,7 @@ impl Control {
                             if let Some(pipe) = &mut player {
                                 let _ = pipe.write_all(&bytes);
                                 let _ = pipe.flush();
+                                lock(&self.state.0).last_audio = Some(Instant::now());
                             }
                             at += Duration::from_secs_f64(chunk.len() as f64 / f64::from(rate));
                             thread::sleep(at.saturating_duration_since(Instant::now()));
@@ -1090,6 +1120,9 @@ impl Control {
                 {
                     let mut state = lock(&self.state.0);
                     state.last_audio = Some(now);
+                    if state.generation == job.id && first && index == 0 {
+                        state.remember_answer_start(&text, first_audio);
+                    }
                     state
                         .recent
                         .retain(|(at, _)| at.elapsed() < Duration::from_millis(400));
@@ -1209,6 +1242,34 @@ mod tests {
         assert!(!evidence.contains("Old"), "{evidence}");
         assert!(!evidence.contains("New reply"), "{evidence}");
         assert!(evidence.contains("none"), "{evidence}");
+    }
+
+    #[test]
+    fn the_playback_prefix_survives_cancellation_and_expires_after_audio() {
+        capture();
+        let speaker = control(Profiles::default());
+        {
+            let mut state = lock(&speaker.state.0);
+            state.remember_answer_start("Only one.", true);
+            state.remember_answer_start("It works.", false);
+            state.last_audio = Instant::now().checked_sub(CAPTURE_TAIL);
+        }
+        speaker.hush();
+        assert!(!speaker.deaf());
+        assert!(speaker.matches_playback_prefix("Only one, it"));
+        assert!(!speaker.matches_playback_prefix("On"));
+        assert!(!speaker.matches_playback_prefix("It works"));
+
+        {
+            let mut state = lock(&speaker.state.0);
+            state.remember_answer_start("All right, Jesse.", true);
+            state.last_audio = Some(Instant::now());
+        }
+        assert!(speaker.deaf());
+        assert!(speaker.matches_playback_prefix("ALL"));
+        assert!(!speaker.matches_playback_prefix("Only"));
+        lock(&speaker.state.0).last_audio = Instant::now().checked_sub(ECHO_TRANSCRIPT_WINDOW);
+        assert!(!speaker.matches_playback_prefix("ALL"));
     }
 
     #[test]

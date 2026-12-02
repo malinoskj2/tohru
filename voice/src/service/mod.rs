@@ -484,9 +484,15 @@ impl Voice {
         let playing = self.speaker.speaking();
         if playing && !self.was_playing {
             self.thinking = false;
+            self.reset();
+            self.vad.reset();
         }
-        if !playing && self.was_playing && self.until.is_some() {
-            self.extend();
+        if !playing && self.was_playing {
+            self.preroll.clear();
+            self.barge_ms = 0;
+            if self.until.is_some() {
+                self.extend();
+            }
         }
         self.was_playing = playing;
     }

@@ -154,21 +154,27 @@ recognition or a measured acoustic onset.
 
 ## Microphone and transcript
 
-Settings → System → Microphone cycles Pulse/PipeWire source names. Empty means
-automatic (prefer the echo-cancel-named source, otherwise the actual default).
-`assistant.voice_source` also works through `tohru config set`; Home Manager exposes
-`programs.tohru.assistant.voice.source`. `TOHRU_VOICE_SOURCE` takes precedence.
+**Settings → System → Microphone** cycles PulseAudio and PipeWire source names.
+An empty setting uses the audio server's default input. If the default is
+unavailable or is a playback monitor, Tohru warns and tries another input. Tohru
+opens a playback monitor only if you select it explicitly. If a configured input
+is unplugged, capture reselects an available input.
+Set `assistant.voice_source` through `tohru config set` or set
+`programs.tohru.assistant.voice.source` in Home Manager. `TOHRU_VOICE_SOURCE`
+takes precedence.
 Changing the source restarts capture/service and invalidates old process callbacks.
 Settings' metadata refreshes when opened or a source changes. `tohru-voice --devices`
 queries metadata without loading models or opening the microphone.
 
-A source name containing `echo-cancel` is only a routing preference. Native Pulse's
-`module-echo-cancel.c` driver or explicit `aec.method=webrtc` properties report module
-provenance; other metadata is **unknown**, including PipeWire nodes whose exported
-properties do not identify their AEC implementation. Even module-reported AEC does
-not verify effectiveness or the playback reference route. The conservative adaptive
-echo threshold remains active for unknown sources. The existing Home Manager AEC
-module is unchanged; no default audio device is changed.
+Native PulseAudio's `module-echo-cancel.c` driver or explicit `aec.method=webrtc`
+properties identify the AEC module. Tohru reports **unknown** for other sources
+and uses an adaptive echo threshold. Measuring cancellation and checking the
+playback reference route require separate tests.
+
+Playback blocks ordinary wake and recognition during speech and for 400 ms
+after audio is sent to the player. Barge-in can still check for an interruption
+above the echo threshold. Recognition drops text that matches the opening words
+of the last answer within eight seconds of its last audio.
 
 The dragon shows at most 240 characters of a wake-accepted live transcript, never
 unrelated pre-wake chatter. Final text lingers five seconds; conversation end,

@@ -1,5 +1,7 @@
 use super::*;
 use crate::profile::{self, ProfileConfig, Selector, config::ConfigError};
+use rustix::event::{PollFd, PollFlags, poll};
+use std::process::{ChildStderr, ChildStdout};
 
 pub fn devices() -> Result<Value> {
     let bytes = crate::process::output(
@@ -13,44 +15,121 @@ pub fn devices() -> Result<Value> {
 
 pub fn device_report(args: &crate::Args) -> Result<Value> {
     let devices = devices()?;
-    let (selected, aec) = source(args)?;
-    let sources: Vec<_> = devices
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|d| d["name"].as_str())
-        .collect();
+    let list = source_list(&devices)?;
+    let selection = source(args, list);
+    let sources: Vec<_> = list.iter().filter_map(source_name).collect();
+    let (selected, aec, warning) = match selection {
+        Ok(route) => (Some(route.name), route.aec, route.warning),
+        Err(error) => (None, false, Some(format!("{error:#}"))),
+    };
     Ok(
-        json!({"event":"devices","sources":sources,"selected":selected,"aec":if aec{"module-reported (effectiveness unmeasured)"}else{"unknown"}}),
+        json!({"event":"devices","sources":sources,"selected":selected,"aec":aec_report(aec),"warning":warning}),
     )
 }
 
-fn source(args: &crate::Args) -> Result<(String, bool)> {
-    let devices = devices()?;
-    let list = devices
+struct CaptureRoute<'a> {
+    name: &'a str,
+    aec: bool,
+    warning: Option<String>,
+}
+
+fn source_list(devices: &Value) -> Result<&[Value]> {
+    devices
         .as_array()
-        .context("Pulse sources must be an array")?;
+        .map(Vec::as_slice)
+        .context("Pulse sources must be an array")
+}
+
+fn source_name(device: &Value) -> Option<&str> {
+    device["name"].as_str().filter(|name| !name.is_empty())
+}
+
+fn monitor(device: &Value) -> bool {
+    source_name(device).is_some_and(|name| name.ends_with(".monitor"))
+        || device["monitor_source"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
+        || device["properties"]["device.class"] == "monitor"
+}
+
+fn aec_report(aec: bool) -> &'static str {
+    if aec {
+        "module-reported (effectiveness unmeasured)"
+    } else {
+        "unknown"
+    }
+}
+
+fn source<'a>(args: &crate::Args, list: &'a [Value]) -> Result<CaptureRoute<'a>> {
     let configured = std::env::var("TOHRU_VOICE_SOURCE")
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| (!args.source.is_empty()).then(|| args.source.clone()));
-    let selected = configured
-        .or_else(|| crate::speaker::echo_cancel(&devices))
-        .unwrap_or_else(|| {
-            crate::process::output(
-                Command::new("pactl").arg("get-default-source"),
-                b"",
-                Duration::from_secs(5),
-                65536,
-            )
-            .map(|s| String::from_utf8_lossy(&s).trim().into())
-            .unwrap_or_default()
+    select_source(list, configured.as_deref(), default_source)
+}
+
+fn default_source() -> Result<String> {
+    let output = crate::process::output(
+        Command::new("pactl").arg("get-default-source"),
+        b"",
+        Duration::from_secs(5),
+        65536,
+    )?;
+    Ok(String::from_utf8(output)?.trim().to_owned())
+}
+
+fn select_source<'a>(
+    list: &'a [Value],
+    configured: Option<&str>,
+    default: impl FnOnce() -> Result<String>,
+) -> Result<CaptureRoute<'a>> {
+    let sources = || {
+        list.iter()
+            .filter_map(|device| Some((source_name(device)?, device)))
+    };
+    let named = |name| sources().find(|(source, _)| *source == name);
+    if let Some((name, device)) = configured.and_then(named) {
+        return Ok(CaptureRoute {
+            name,
+            aec: echo_cancelled(device),
+            warning: monitor(device)
+                .then(|| format!("Voice capture is explicitly set to playback monitor {name:?}")),
         });
-    let aec = list
-        .iter()
-        .find(|d| d["name"] == selected)
-        .is_some_and(echo_cancelled);
-    Ok((selected, aec))
+    }
+
+    let mut warnings = Vec::new();
+    if let Some(name) = configured {
+        warnings.push(format!("Configured voice source {name:?} is unavailable"));
+    }
+    let selected = match default() {
+        Ok(name) => match named(&name) {
+            Some(source) if !monitor(source.1) => Some(source),
+            Some(_) => {
+                warnings.push(format!("Refusing default playback monitor {name:?}"));
+                None
+            }
+            None => {
+                warnings.push(format!("Default voice source {name:?} is unavailable"));
+                None
+            }
+        },
+        Err(error) => {
+            warnings.push(format!(
+                "Could not query the default voice source: {error:#}"
+            ));
+            None
+        }
+    };
+    let Some((name, device)) = selected.or_else(|| sources().find(|(_, device)| !monitor(device)))
+    else {
+        warnings.push("No input source available for voice capture".into());
+        anyhow::bail!(warnings.join("; "));
+    };
+    Ok(CaptureRoute {
+        name,
+        aec: echo_cancelled(device),
+        warning: (!warnings.is_empty()).then(|| warnings.join("; ")),
+    })
 }
 
 /// A name is not evidence: PipeWire exports the factory through node properties, Pulse's
@@ -75,43 +154,106 @@ fn capture(
     source: &str,
 ) -> Result<(OwnedChild, thread::JoinHandle<()>)> {
     let mut command = Command::new("parec");
+    command.env("LC_ALL", "C");
     command.args([
         "--raw",
+        "--verbose",
         "--format=s16le",
         "--rate=16000",
         "--channels=1",
         "--latency-msec=32",
         "--client-name=tohru-voice",
         "--stream-name=Wake word",
+        "--property=node.dont-fallback=true",
+        "--property=node.dont-reconnect=true",
+        "--property=node.dont-move=true",
     ]);
-    if !source.is_empty() {
-        command.arg(format!("--device={source}"));
-    }
+    command.arg(format!("--device={source}"));
     let mut child = OwnedChild(
         command
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .context("start microphone capture")?,
     );
-    let mut stdout = child.0.stdout.take().context("capture stdout")?;
+    let stdout = child.0.stdout.take().context("capture stdout")?;
+    let stderr = child.0.stderr.take().context("capture stderr")?;
     let reader = thread::spawn(move || {
-        loop {
-            let mut bytes = [0_u8; WINDOW * 2];
-            if stdout.read_exact(&mut bytes).is_err() {
-                let _ = sender.send(Input::CaptureEnd(epoch));
-                return;
+        if let Err(error) = read_capture(stdout, stderr, &sender, epoch) {
+            log(&format!("capture: {error:#}"));
+        }
+        let _ = sender.send(Input::CaptureEnd(epoch));
+    });
+    Ok((child, reader))
+}
+
+// Native Pulse can rescue a recording stream to a new source after unplugging.
+// Read the route notification before any pending PCM and reopen through source selection.
+fn read_capture(
+    mut stdout: ChildStdout,
+    mut stderr: ChildStderr,
+    sender: &mpsc::SyncSender<Input>,
+    epoch: u64,
+) -> Result<()> {
+    let mut pcm = [0_u8; WINDOW * 2];
+    let mut filled = 0;
+    let mut status = [0_u8; 1024];
+    let mut line_prefix = Some(0);
+    loop {
+        let mut fds = [
+            PollFd::new(&stderr, PollFlags::IN),
+            PollFd::new(&stdout, PollFlags::IN),
+        ];
+        match poll(&mut fds, None) {
+            Err(rustix::io::Errno::INTR) => continue,
+            result => {
+                result.context("poll capture stream")?;
             }
-            let samples = bytes
+        }
+        if !fds[0].revents().is_empty() {
+            let count = stderr.read(&mut status)?;
+            if count == 0 {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                !stream_moved(&mut line_prefix, &status[..count]),
+                "microphone stream was rerouted"
+            );
+            continue;
+        }
+        let count = stdout.read(&mut pcm[filled..])?;
+        if count == 0 {
+            return Ok(());
+        }
+        filled += count;
+        if filled == pcm.len() {
+            let samples = pcm
                 .chunks_exact(2)
                 .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.)
                 .collect();
             if sender.send(Input::Frame(epoch, samples)).is_err() {
-                return;
+                return Ok(());
             }
+            filled = 0;
         }
-    });
-    Ok((child, reader))
+    }
+}
+
+fn stream_moved(line_prefix: &mut Option<usize>, status: &[u8]) -> bool {
+    const PREFIX: &[u8] = b"Stream moved to device ";
+    for &byte in status {
+        *line_prefix = match (*line_prefix, byte) {
+            (_, b'\r' | b'\n') => Some(0),
+            (Some(n), byte) if byte == PREFIX[n] => {
+                if n + 1 == PREFIX.len() {
+                    return true;
+                }
+                Some(n + 1)
+            }
+            _ => None,
+        };
+    }
+    false
 }
 
 fn locked(path: &Path) -> bool {
@@ -120,6 +262,24 @@ fn locked(path: &Path) -> bool {
         return false;
     };
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared).is_err()
+}
+
+fn start_capture(
+    args: &crate::Args,
+    voice: &mut Voice,
+    sender: mpsc::SyncSender<Input>,
+    epoch: u64,
+) -> Result<(OwnedChild, thread::JoinHandle<()>)> {
+    let devices = devices()?;
+    let route = source(args, source_list(&devices)?)?;
+    if let Some(warning) = &route.warning {
+        log(warning);
+    }
+    let capture = capture(sender, epoch, route.name)?;
+    voice.aec = route.aec;
+    emit(json!({"event":"listening","on":true,"source":route.name,"aec":aec_report(route.aec)}));
+    diagnostic("capture_start", json!({"aec":route.aec}));
+    Ok(capture)
 }
 
 const TOOLS: [&str; 4] = ["parec", "pacat", "pactl", "espeak-ng"];
@@ -272,7 +432,16 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
                 }
             }
             if capture_child.is_none() && !voice.paused && Instant::now() >= retry {
-                match source(args).and_then(|(source,aec)|{voice.aec=aec;let result=capture(sender.clone(),epoch,&source)?;emit(json!({"event":"listening","on":true,"source":if source.is_empty(){"default"}else{&source},"aec":if aec{"module-reported (effectiveness unmeasured)"}else{"unknown"}}));diagnostic("capture_start",json!({"aec":aec}));Ok(result)}){Ok((child,reader))=>{capture_child=Some(child);readers.push(reader);},Err(error)=>{emit(json!({"event":"error","message":format!("capture: {error:#}")}));retry=Instant::now()+Duration::from_secs(2);}}
+                match start_capture(args, voice, sender.clone(), epoch) {
+                    Ok((child, reader)) => {
+                        capture_child = Some(child);
+                        readers.push(reader);
+                    }
+                    Err(error) => {
+                        emit(json!({"event":"error","message":format!("capture: {error:#}")}));
+                        retry = Instant::now() + Duration::from_secs(2);
+                    }
+                }
             }
             match receiver.recv_timeout(Duration::from_millis(20)) {
                 Ok(Input::Command(message)) => voice.command(message)?,
@@ -315,6 +484,96 @@ fn listen(args: &crate::Args, voice: &mut Voice, speaker: &Control) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_capture_uses_the_default_input_and_never_a_monitor() {
+        let devices = json!([
+            {"name":"headphones.monitor"},
+            {"name":"renamed-monitor","monitor_source":"headphones"},
+            {"name":"echo-cancel-input","driver":"module-echo-cancel.c"},
+            {"name":"default-mic"}
+        ]);
+        let list = source_list(&devices).unwrap();
+        let route = select_source(list, None, || Ok("default-mic".into())).unwrap();
+        assert_eq!(route.name, "default-mic");
+        assert!(route.warning.is_none());
+
+        let route = select_source(list, None, || Ok("headphones.monitor".into())).unwrap();
+        assert_eq!(route.name, "echo-cancel-input");
+        assert!(route.aec);
+        assert!(
+            route
+                .warning
+                .unwrap()
+                .contains("Refusing default playback monitor")
+        );
+        assert!(select_source(&list[..2], None, || Ok("headphones.monitor".into())).is_err());
+        assert!(select_source(&list[..2], None, || anyhow::bail!("no default")).is_err());
+    }
+
+    #[test]
+    fn capture_honors_a_named_source_and_falls_back_when_it_disappears() {
+        let usb =
+            "alsa_input.usb-Native_Instruments_Komplete_Audio_2_000086D1-00.HiFi__Mic__source";
+        let devices = json!([{"name":"other-mic"}, {"name":"headphones.monitor"}, {"name":usb}]);
+        let list = source_list(&devices).unwrap();
+        let route =
+            select_source(list, Some(usb), || panic!("explicit source is present")).unwrap();
+        assert_eq!(route.name, usb);
+        assert!(route.warning.is_none());
+
+        let route = select_source(&list[..2], Some(usb), || Ok("other-mic".into())).unwrap();
+        assert_eq!(route.name, "other-mic");
+        assert!(route.warning.unwrap().contains(usb));
+
+        let route = select_source(list, Some("headphones.monitor"), || {
+            panic!("explicit monitor is present")
+        })
+        .unwrap();
+        assert_eq!(route.name, "headphones.monitor");
+        assert!(
+            route
+                .warning
+                .unwrap()
+                .contains("explicitly set to playback monitor")
+        );
+    }
+
+    #[test]
+    fn native_pulse_route_changes_are_detected_across_reads() {
+        let mut line_prefix = Some(0);
+        assert!(!stream_moved(
+            &mut line_prefix,
+            b"Connected to device mic\nTime: 0.032\rStre"
+        ));
+        assert!(stream_moved(
+            &mut line_prefix,
+            b"am moved to device headphones.monitor"
+        ));
+    }
+
+    #[test]
+    fn a_route_change_discards_pcm_already_waiting_in_the_pipe() {
+        let mut recorder = Command::new("sh")
+            .args([
+                "-c",
+                "printf 'Stream moved to device headphones.monitor\\n' >&2; printf '%01024d' 0",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(recorder.wait().unwrap().success());
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let outcome = read_capture(
+            recorder.stdout.take().unwrap(),
+            recorder.stderr.take().unwrap(),
+            &sender,
+            1,
+        );
+        assert!(outcome.is_err());
+        assert!(receiver.try_recv().is_err());
+    }
 
     #[test]
     fn an_echo_cancel_name_is_not_verification() {

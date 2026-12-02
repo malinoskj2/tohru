@@ -94,7 +94,7 @@ As listed under "Services needed" in `.tmp/ai-widget-ideas/index.md`:
 
 ## Voice
 
-When enabled, captures from `assistant.voice_source`, an `echo-cancel`-named source when available, or the default source. Source names are routing preferences, not verification of AEC. See [streaming, source metadata and reproducible measurements](voice-pipeline.md).
+Tohru captures from `assistant.voice_source` or the audio server's default input. If either is unavailable, Tohru looks for an available input. Playback monitors require explicit selection. See [streaming, source metadata and reproducible measurements](voice-pipeline.md).
 
 - **Configurable:** users can disable voice in their config, through a setting such as `assistant.voice = false`, in `tohru config set` and in the Home Manager module. When it is disabled, none of the voice infrastructure runs: no voice service or unit, no microphone stream, and no VAD, recognition, Smart Turn or TTS models loaded. It must cost nothing in CPU, RAM or VRAM, and the bar shows no mic dot. The chat popup and the bar entry keep working. Toggling the setting at runtime starts or stops the voice service completely (stopping releases the mic and frees every model), with no restart of the shell. The Home Manager option leaves the voice unit uninstalled when disabled.
 

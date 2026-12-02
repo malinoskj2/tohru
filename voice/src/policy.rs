@@ -43,6 +43,14 @@ pub fn normalize(text: &str) -> String {
         .join(" ")
 }
 
+pub(crate) fn matches_prefix(normalized_answer: &str, transcript: &str) -> bool {
+    let transcript = normalize(transcript);
+    !transcript.is_empty()
+        && normalized_answer
+            .strip_prefix(&transcript)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
 pub fn sentence(text: &str) -> String {
     let text = text
         .split_whitespace()
