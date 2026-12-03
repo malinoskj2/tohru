@@ -79,11 +79,11 @@ def doctor(scenario, target, source):
             if (source / 'pnpm-lock.yaml').is_file() and (source / 'package.json').is_file():
                 identity = fingerprint(source)
                 check('source_version', identity['package'] == '1.4.268', identity)
-            patch = ROOT / 'integrations/orca/desktop-voice-completion-observability.patch'
+            patch = ROOT / 'integrations/orca/desktop-voice-handoff.patch'
             applied = subprocess.run(['git', 'apply', '--unsafe-paths', '--directory=' + str(source),
                                       '--reverse', '--check', str(patch)],
                                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            check('final_reviewed_patch', applied.returncode == 0, 'Final completion patch must be present, not just upstream')
+            check('final_reviewed_patch', applied.returncode == 0, 'The voice-handoff patch must be present')
     namespaces = {}
     for name in ('pid', 'mnt', 'user'):
         namespaces[name] = os.readlink('/proc/self/ns/' + name)

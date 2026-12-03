@@ -26,6 +26,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--pnpm', type=Path, required=True)
     parser.add_argument('--zstd', type=Path, required=True)
+    parser.add_argument('--handoff-overlay', action='store_true',
+                        help='Apply the checkout’s reviewed handoff patch to the pinned baseline')
     args = parser.parse_args()
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / '.tmp') or output.exists():
@@ -44,8 +46,12 @@ def main():
             parser.error('input must exist in the immutable store: ' + str(path))
     if json.loads((upstream / 'package.json').read_text())['version'] != '1.4.268':
         parser.error('unsupported upstream version')
+    overlay_handoff = False
     for local in (ROOT / 'integrations/orca').glob('*.patch'):
         matches = [p for p in patches if p.name.endswith('-' + local.name)]
+        if args.handoff_overlay and local.name == 'desktop-voice-handoff.patch' and not matches:
+            overlay_handoff = True
+            continue
         if not matches or digest(matches[0]) != digest(local):
             parser.error('selected derivation does not contain the reviewed patch: ' + local.name)
     output.mkdir(parents=True, mode=0o700)
@@ -61,6 +67,9 @@ def main():
     for directory in ('home', 'tmp', 'store'):
         (output / directory).mkdir()
     commands = [['git', 'apply', '--unsafe-paths', '--directory=' + str(source), str(p)] for p in patches]
+    if overlay_handoff:
+        commands.append([sys.executable, str(ROOT / 'integrations/orca/apply-owner-admission.py'),
+                         '--stage', 'handoff', '--source', str(source)])
     # Preserve the dependency store's writable index semantics from pnpmConfigHook.
     commands.append(['tar', '--zstd', '-xf', str(archive), '-C', str(output / 'store')])
     receipts = []

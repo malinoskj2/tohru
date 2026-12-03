@@ -1001,9 +1001,7 @@ fn elapsed_ms(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
 
-/// The persisted UI conversation always names Home in this mode. The responder answers whether
-/// Home is idle or busy; an Orca without `--always` still routes an idle Home turn to Home. The
-/// native endpoint rejects remote or agent callers.
+/// Quick answers use Home history. Handoffs go to the full bot's dedicated Voice chat.
 #[expect(
     clippy::too_many_lines,
     reason = "one ordered sequence of checks, kept together to read against the protocol"
@@ -1052,7 +1050,7 @@ pub fn orca_quick_voice(
             args,
             prompt,
             bot_name,
-            super::cli::VoiceChat::Home,
+            super::cli::VoiceChat::Quick,
             offline,
         );
     }
@@ -1168,7 +1166,7 @@ pub fn orca_quick_voice(
     } else {
         format!("{said} {found}")
     };
-    // Only an answer becomes a context note; a handover sends the question itself to Home.
+    // A handoff records its final answer through Orca once the Voice turn completes.
     let recorded = match orca_side_record(
         bot_name,
         "finish",
@@ -1210,7 +1208,7 @@ pub fn orca_quick_voice(
             args,
             prompt,
             bot_name,
-            super::cli::VoiceChat::Home,
+            super::cli::VoiceChat::Quick,
             offline,
         );
     }

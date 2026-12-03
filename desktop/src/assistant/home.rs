@@ -290,7 +290,13 @@ pub fn orca_chat_turn(
         );
         return Ok(3);
     }
-    let chats = orca_bot_chats(&actual_bot, false).unwrap_or_default();
+    let handoff = args.voice && voice_chat == VoiceChat::Quick;
+    // Orca resolves the dedicated Voice selector without a client-side chat lookup.
+    let chats = if handoff {
+        Vec::new()
+    } else {
+        orca_bot_chats(&actual_bot, false).unwrap_or_default()
+    };
     let known_ids: Vec<String> = chats
         .iter()
         .filter(|chat| truthy(chat.get("id")))
@@ -327,12 +333,14 @@ pub fn orca_chat_turn(
             }
             Err(message) => return error(message),
         }
-    } else if !args.conversation.is_empty() {
-        target_chat = Some(check_id(&args.conversation)?);
-    } else if args.new_chat || (args.voice && voice_chat == VoiceChat::New) {
-        create_new = true;
-    } else if let Some(home) = home.as_ref().filter(|home| truthy(home.get("id"))) {
-        target_chat = Some(id_of(home));
+    } else if !handoff {
+        if !args.conversation.is_empty() {
+            target_chat = Some(check_id(&args.conversation)?);
+        } else if args.new_chat || (args.voice && voice_chat == VoiceChat::New) {
+            create_new = true;
+        } else if let Some(home) = home.as_ref().filter(|home| truthy(home.get("id"))) {
+            target_chat = Some(id_of(home));
+        }
     }
     let before_count = target_chat.as_deref().map_or(0, |chat| {
         orca_read_messages(chat, 100).map_or(0, |read| read.entries.len())
@@ -370,7 +378,9 @@ the user must select assistant.backend = local. No local broker is forwarded her
         );
     }
     let subject = title_of(prompt);
-    let chat_arg = if create_new {
+    let chat_arg = if handoff {
+        Some("voice".to_owned())
+    } else if create_new {
         Some("new".to_owned())
     } else {
         target_chat.clone()
@@ -391,11 +401,14 @@ the user must select assistant.backend = local. No local broker is forwarded her
     };
     let receipt = Value::Object(receipt);
     let mut chat_id = orca_extract_chat_id(Some(&receipt));
-    if chat_id.is_empty() {
-        chat_id = target_chat.clone().unwrap_or_default();
+    let message_id = text(receipt.get("promptItemId"));
+    if chat_id.is_empty()
+        && let Some(target) = target_chat
+    {
+        chat_id = target;
     }
     let mut home = home;
-    if chat_id.is_empty() {
+    if chat_id.is_empty() && !handoff {
         chat_id = resolve_new_chat(&actual_bot, create_new, &known_ids);
         if !create_new && !chat_id.is_empty() {
             home = orca_bot_chats(&actual_bot, false)
@@ -406,6 +419,9 @@ the user must select assistant.backend = local. No local broker is forwarded her
     }
     if chat_id.is_empty() {
         return error("Orca accepted the message, but the bot chat ID could not be resolved");
+    }
+    if handoff && message_id.is_empty() {
+        return error("Orca accepted the message, but its voice request ID could not be resolved");
     }
     if let (Some(state), Some(home)) = (&foreground_state, &home)
         && save_foreground(state, &chat_id, &id_of(home)).is_err()
@@ -419,7 +435,8 @@ the user must select assistant.backend = local. No local broker is forwarded her
         .is_some_and(|home| text(home.get("id")) == chat_id);
     emit(
         json!({"event": "start", "conversation": chat_id, "provider": format!("orca:{actual_bot}"), "slot": 0,
-                "title": subject, "voice_request": "", "home": at_home, "path": "home"}),
+                "title": subject, "voice_request": "", "home": at_home,
+                "path": if handoff { "handoff" } else { "home" }}),
     );
     if !args.quick_handoff_notice.is_empty() {
         emit(json!({"event": "voice_notice", "text": args.quick_handoff_notice}));
@@ -440,6 +457,7 @@ the user must select assistant.backend = local. No local broker is forwarded her
                 ("canonical_request", json!(canonical)),
                 ("duration_ms", json!(duration)),
                 ("voice", json!(voice)),
+                ("handoff", json!(handoff)),
             ],
         );
         if voice {
@@ -447,13 +465,12 @@ the user must select assistant.backend = local. No local broker is forwarded her
                 json!({"event": "voice_origin", "request": request, "canonical_request": canonical}),
             );
         }
-        // Once Home owns the question, the voice is free for the next turn; Home's reply still
+        // Once Orca admits the question, the voice is free for the next turn; the reply still
         // arrives on this stream and is spoken once as a follow-up.
         if follow {
             emit(json!({"event": "follow", "conversation": chat_id, "request": request}));
         }
     };
-    let message_id = text(receipt.get("promptItemId"));
     let marker = chars(prompt, 80);
     let wait = Wait {
         chat_id: &chat_id,
@@ -476,6 +493,19 @@ the user must select assistant.backend = local. No local broker is forwarded her
     if !waited.error.is_empty() && waited.text.is_empty() {
         emit(json!({"event": "error", "conversation": chat_id, "message": waited.error}));
         return Ok(1);
+    }
+    if handoff {
+        home_metric(
+            "handoff_reply",
+            &[
+                ("chat", json!(chat_id)),
+                ("request", json!(message_id)),
+                (
+                    "duration_ms",
+                    json!(i64::try_from(submitted.elapsed().as_millis()).unwrap_or(i64::MAX)),
+                ),
+            ],
+        );
     }
     emit(json!({"event": "done", "conversation": chat_id}));
     Ok(0)

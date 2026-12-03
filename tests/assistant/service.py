@@ -746,7 +746,9 @@ if os.environ.get("FAKE_ORCA_OFFLINE") == "1":
 state = json.loads(state_path.read_text())
 
 def save():
-    state_path.write_text(json.dumps(state))
+    pending = state_path.with_suffix(f".{os.getpid()}.json")
+    pending.write_text(json.dumps(state))
+    pending.replace(state_path)
 
 if args[:2] == ["bot", "list"]:
     print(json.dumps({"ok": True, "result": {"bots": state["bots"], "unreachable": []}}))
@@ -848,7 +850,13 @@ if args[:2] == ["bot", "send"]:
     body = Path(body_file).read_text(encoding="utf-8")
     subject = args[args.index("--subject") + 1] if "--subject" in args else "Desktop"
     chat_arg = args[args.index("--chat") + 1] if "--chat" in args else None
-    if chat_arg == "new":
+    if chat_arg == "voice":
+        cid = "00000000-0000-4000-8000-000000000070"
+        chat = next((c for c in state["chats"] if c["id"] == cid), None)
+        if chat is None:
+            chat = {"id": cid, "title": "Voice", "home": False, "closed": False}
+            state["chats"].append(chat)
+    elif chat_arg == "new":
         cid = str(uuid.uuid4())
         chat = {"id": cid, "title": subject, "lastActivityAt": 1700000010000, "lastAsked": body, "lastSaid": "", "home": False, "closed": False}
         state["chats"].append(chat)
@@ -876,6 +884,8 @@ sys.exit(1)
 
 
 class OrcaBotBackend(unittest.TestCase):
+    VOICE_UUID = "00000000-0000-4000-8000-000000000070"
+
     def quick(self, prompt, **env):
         return self.invoke("chat", "--backend", "orca", "--orca-bot", "Tohru", "--provider", "orca:Tohru",
                            "--orca-voice-chat", "quick", "--voice", stdin=prompt, **env)
@@ -914,7 +924,7 @@ class OrcaBotBackend(unittest.TestCase):
         metrics = [json.loads(line)["event"] for line in (self.scratch / "home-metrics.jsonl").read_text().splitlines()]
         self.assertEqual(metrics, ["side_ack", "side_response"])
 
-    def test_quick_idle_work_request_hands_the_owner_turn_to_home_once(self):
+    def test_quick_idle_work_request_hands_the_owner_turn_to_voice_once(self):
         result = self.quick("Build the feature", FAKE_ANSWER='{"route":"home","text":"I\'ll get on that."}')
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
@@ -922,10 +932,10 @@ class OrcaBotBackend(unittest.TestCase):
         sent = [call for call in self.orca_calls() if call["argv"][:2] == ["bot", "send"]]
         self.assertEqual(len(sent), 1)
         self.assertIn("--unanswered", self.side_finishes()[0])
-        entries = json.loads(self.orca_state.read_text())["entries"][self.HOME_UUID]
+        entries = json.loads(self.orca_state.read_text())["entries"][self.VOICE_UUID]
         self.assertEqual(entries[-2]["text"], "[tohru-desktop:voice]\nBuild the feature")
 
-    def test_quick_handoff_frees_the_voice_once_home_admits_it_and_follows_its_reply(self):
+    def test_quick_handoff_frees_the_voice_once_orca_admits_it_and_follows_its_reply(self):
         result = self.quick("Run the long build", FAKE_ANSWER='{"route":"home","text":"I\'ll run it."}',
                             FAKE_ORCA_REPLY="The build passed.")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -934,6 +944,7 @@ class OrcaBotBackend(unittest.TestCase):
         origin = kinds.index("voice_origin")
         self.assertEqual(kinds[origin + 1], "follow")
         self.assertEqual(events[origin + 1]["request"], events[origin]["request"])
+        self.assertEqual(events[origin + 1]["conversation"], self.VOICE_UUID)
         self.assertNotIn("delta", kinds[:origin + 1])
         self.assertEqual("".join(event["text"] for event in events if event["event"] == "delta"), "The build passed.")
         self.assertEqual(kinds[-1], "done")
@@ -982,12 +993,13 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertEqual([event["text"] for event in events if event["event"] == "voice_notice"],
                          ["One moment, I'm in the middle of something."])
 
-    def test_quick_idle_through_an_older_orca_cli_uses_home_and_does_not_run_a_side_model(self):
+    def test_quick_idle_without_always_uses_voice_and_does_not_run_a_side_model(self):
         result = self.quick("Hello", FAKE_SIDE_OLD_CLI="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Eight fluid ounces from Orca.", result.stdout)
         self.assertFalse(self.fake_claude_log.read_text())
-        self.assertEqual(len(json.loads(self.orca_state.read_text())["chats"]), 1)
+        self.assertEqual([c["id"] for c in json.loads(self.orca_state.read_text())["chats"]],
+                         [self.HOME_UUID, self.VOICE_UUID])
         metrics = [json.loads(line) for line in (self.scratch / "home-metrics.jsonl").read_text().splitlines()]
         self.assertEqual(metrics[0]["event"], "owner_wait")
         self.assertGreaterEqual(metrics[0]["duration_ms"], 0)
@@ -1065,14 +1077,16 @@ class OrcaBotBackend(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             sent = [call for call in self.orca_calls()[before:] if call["argv"][:2] == ["bot", "send"]]
             self.assertEqual(len(sent), 1)
-            # A handover leaves Home no context note to queue ahead of the owner turn.
+            # A handoff records the completed exchange through Orca's answer hook.
             finishes = self.side_finishes(self.orca_calls()[before:])
             self.assertEqual(len(finishes), 1)
             self.assertIn("--unanswered", finishes[0])
-            self.assertNotIn("new", sent[0]["argv"])
+            self.assertEqual(sent[0]["argv"][sent[0]["argv"].index("--chat") + 1], "voice")
             self.assertEqual(sent[0]["argv"][sent[0]["argv"].index("--delivery") + 1], "now")
-            entries = json.loads(self.orca_state.read_text())["entries"][self.HOME_UUID]
-            self.assertEqual(entries[-2]["text"], "[tohru-desktop:voice]\nBuild the feature")
+            state = json.loads(self.orca_state.read_text())
+            self.assertEqual(state["entries"][self.VOICE_UUID][-2]["text"],
+                             "[tohru-desktop:voice]\nBuild the feature")
+            self.assertEqual(state["pending"][self.HOME_UUID]["polls"], 1000)
             events = [json.loads(line) for line in result.stdout.splitlines()]
             self.assertEqual([event["text"] for event in events if event["event"] == "voice_notice"],
                              ["One moment, I'm in the middle of something.", "I'll take care of that."])
@@ -1095,15 +1109,16 @@ class OrcaBotBackend(unittest.TestCase):
         for line in notices:
             self.assertNotRegex(line, r"\bHome\b")
 
-    def test_quick_handover_through_an_older_orca_cli_still_reaches_home_once(self):
+    def test_quick_handoff_without_unanswered_flag_reaches_voice_once(self):
         self.busy_home()
         result = self.quick("Build the feature", FAKE_ANSWER='{"route":"home","text":"On it."}', FAKE_SIDE_OLD_CLI="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         finishes = self.side_finishes()
         self.assertEqual([("--unanswered" in argv) for argv in finishes], [True, False])
         self.assertEqual(len([call for call in self.orca_calls() if call["argv"][:2] == ["bot", "send"]]), 1)
-        entries = json.loads(self.orca_state.read_text())["entries"][self.HOME_UUID]
-        self.assertEqual([entry.get("text") for entry in entries].count("On it."), 1)
+        state = json.loads(self.orca_state.read_text())
+        self.assertEqual([entry.get("text") for entry in state["entries"][self.HOME_UUID]].count("On it."), 1)
+        self.assertEqual(state["entries"][self.VOICE_UUID][-2]["text"], "[tohru-desktop:voice]\nBuild the feature")
 
     def test_quick_superseded_request_never_speaks_or_starts_work(self):
         self.busy_home()

@@ -1,0 +1,16 @@
+{
+  "orcaVersion": "1.4.268",
+  "patchSha256": "1098bbedf4d76ad9a582bb8d6bcce161713795dd81003786840177bb595bb657",
+  "baseFiles": {
+    "src/cli/specs/bot.ts": "fbf8b70ab847fb1ef6fad175d1fe320944cf0a5b78a74f3c1bf51c1cd338f7a5",
+    "src/main/bots/bot-chat-session.ts": "4e76ff941eb5d3952ace5310cac45746e8ab21fd19d93ba1564c73c0d0e01335",
+    "src/main/bots/bot-preamble.ts": "9e8066f35f1bcc04bd71e4137f8c9d6deb1855a64d8e3283745f5cdd957e9579",
+    "src/main/bots/desktop-voice-continuations.ts": "2635b886d0573747c1518bdbc9ed751670a53ab4ad50b5828467bb693ffecd05",
+    "src/main/bots/desktop-voice-side.ts": "fc038720de445998cb6a59451afad41b7d7fb36f08d80ef0064081260e9fc5b0",
+    "src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts": "6c9de6bf3800fea9df3f2e5a2b35419f5434737cff6d957cf8c3115b302ad113",
+    "src/main/runtime/rpc/methods/bots-desktop-chat.ts": "1f733581a6b1ed5a31a503b10c00fe2ce49bdf48a2c886e66cebeb72ff5b75c9",
+    "src/shared/rpc-contract/bots-params.ts": "4fe43b2d125a11936763e32a3b919e84edbcad694f02325e04f9487f604584c8"
+  },
+  "requires": "desktop-bot-auto-steer.patch",
+  "scope": "Isolated native source and scripted provider fixtures"
+}

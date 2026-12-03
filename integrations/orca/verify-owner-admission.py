@@ -9,6 +9,7 @@ TESTS = [
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-start.test.ts',
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-start-unknown.test.ts',
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-reuse.test.ts',
+    'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff.test.ts',
     'src/main/runtime/rpc/methods/orchestration/worker/start/placement/worker-terminal-custody-at-creation.test.ts',
     'src/main/bots/desktop-voice-task-queue.test.ts',
     'src/main/bots/desktop-voice-continuations.test.ts',
