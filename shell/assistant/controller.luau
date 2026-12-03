@@ -1236,8 +1236,9 @@ return function(settings)
         end,
         cancel = function(on_done)
             if pending_voice_probe then
+                local request = pending_voice_probe
                 pending_voice_probe = nil
-                if on_done then on_done(conversation, false) end
+                if on_done then on_done(request.conversation, false) end
                 return
             end
             if pending_commit then

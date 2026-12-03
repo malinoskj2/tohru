@@ -955,7 +955,7 @@ do
     _G.model = {}
     _G.spawn = function(command, args, line, exit, how)
         if command == "tohru-assistant" and args[1] == "chat" then
-            chats[#chats + 1] = {line = line, prompt = how.input}
+            chats[#chats + 1] = {line = line, prompt = how.input, args = args}
         end
         return spawn_fixture(command, args, line, exit, how)
     end
@@ -965,6 +965,8 @@ do
             probe_reply = done
         elseif args[1] == "sync" then
             done({online = false}, 0)
+        elseif args[1] == "show" then
+            done({id = args[2], turns = {}}, 0)
         end
     end
     local function reply(providers, code)
@@ -1002,4 +1004,21 @@ do
     assert(not probe_reply and #chats == 1 and #written == spoken_before)
     chats[1].line({event = "done", conversation = "home"})
     assert(#chats == 2 and chats[2].prompt == "And today's reminders")
+
+    chats[2].line({event = "start", conversation = "voice-thread"})
+    chats[2].line({event = "done"})
+    controller.show("popup-thread")
+    assert(controller.status().conversation == "popup-thread")
+    backend["assistant.models.codex.effort"] = {value = "high"}
+    controller.configure()
+    reply(offline)
+
+    proc.line({event = "turn", text = "Read the work calendar"})
+    proc.line({event = "barge", continuation = true})
+    proc.line({event = "turn", text = "Read the personal calendar instead"})
+    assert(probe_reply and #chats == 2)
+    reply(online)
+    assert(#chats == 3 and chats[3].prompt == "Read the personal calendar instead")
+    assert(not has(chats[3].args, "--conversation", "popup-thread"), "replacement was sent to the popup chat")
+    assert(has(chats[3].args, "--conversation", "voice-thread"), "replacement must stay in its voice chat")
 end
