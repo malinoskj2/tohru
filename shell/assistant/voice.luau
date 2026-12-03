@@ -336,17 +336,20 @@ return function(assistant, puppet, flight, service_executable)
         capture_id = opts.capture_id
         send({cmd = "diagnostic", stage = "assistant_request", turn_id = capture_id, generation = turn_generation})
         puppet.thinking()
-        local asked = assistant.ask(prompt, conversation, opts)
-        if asked then schedule_ack(opts.ack, turn_generation) end
-        if not asked then
-            if assistant.streaming and assistant.streaming() then
-                queued = {text = prompt, opts = opts}
+        local mine = turn_generation
+        local asked, reason = assistant.ask(prompt, conversation, opts, function() return mine == turn_generation end)
+        if asked then
+            schedule_ack(opts.ack, mine)
+        elseif reason == "busy" then
+            queued = {text = prompt, opts = opts}
+        else
+            task_speech.interrupt()
+            if reason == "empty" then
+                puppet.calm()
             else
-                task_speech.interrupt()
-                local unavailable = fact.ai_can_signin == false
                 send({cmd = "say", conversation = conversation,
-                    text = unavailable and "I can't reach Orca at the moment."
-                        or "I can't think straight yet. Could you sign me in from the chat popup?"})
+                    text = reason == "signin" and "I can't think straight yet. Could you sign me in from the chat popup?"
+                        or "Sorry, that went wrong on my end."})
             end
         end
     end

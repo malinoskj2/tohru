@@ -48,7 +48,10 @@ local draft_ok = true
 local shown = nil
 local assistant = {
     listening = function(on) fact.ai_listening = on end,
-    ask = function(prompt, conversation, opts) asked[#asked + 1] = {prompt, conversation, opts}; return not refusing end,
+    ask = function(prompt, conversation, opts)
+        asked[#asked + 1] = {prompt, conversation, opts}
+        return not refusing, refusing
+    end,
     draft = function(prompt, conversation, opts) drafted[#drafted + 1] = {prompt, conversation, opts}; return draft_ok end,
     discard_draft = function() discarded = discarded + 1 end,
     streaming = function() return refusing == "busy" end,
@@ -189,7 +192,7 @@ for i = 1, 12 do
     greetings[i] = said.text
 end
 -- A turn the assistant cannot take when signed out is answered aloud; when streaming it queues silently without the busy line.
-refusing = true
+refusing = "signin"
 service.line({event = "turn", text = "Are you there"})
 assert(written[#written].message.cmd == "say" and written[#written].message.text:find("sign me in"))
 local w_count = #written
@@ -310,11 +313,11 @@ assert(#written == before_alert + 2 and written[#written].message.cmd == "speech
     and written[#written].message.generation == written[#written-1].message.generation
     and written[#written-1].message.conversation == "4f71ebb6-db33-43e9-af8f-e5bc79a11077")
 
--- When Orca backend is unavailable (ai_can_signin == false), ask_turn speaks Orca-unavailable instead of Sign in.
-refusing = true
+-- A stale Orca provider fact cannot mislabel another refusal as an outage.
+refusing = "other"
 fact.ai_can_signin = false
 spawned[5].line({event = "turn", text = "Hello"})
-assert(written[#written].message.text:find("Orca"))
+assert(written[#written].message.text == "Sorry, that went wrong on my end.")
 refusing = false
 fact.ai_can_signin = true
 
@@ -940,4 +943,63 @@ do
     assert(stopped_claimed, "turning voice off stops the claimed helper")
     busy = false
     print("Acknowledgements: model-written, drafted ahead, now/late/none, expiry, retirement, answer streams behind passed")
+end
+
+-- Drive the actual controller and voice together with a delayed providers helper.
+do
+    local online = {{id = "orca:Tohru", name = "Tohru", slot = 0, signed_in = true, model = "Orca bot", backend = "orca", can_signin = false}}
+    local offline = {{id = "orca:Tohru", name = "Tohru", slot = 0, signed_in = false, model = "Orca offline", backend = "orca", can_signin = false}}
+    local probe_reply
+    local chats = {}
+    local spawn_fixture = spawn
+    _G.model = {}
+    _G.spawn = function(command, args, line, exit, how)
+        if command == "tohru-assistant" and args[1] == "chat" then
+            chats[#chats + 1] = {line = line, prompt = how.input}
+        end
+        return spawn_fixture(command, args, line, exit, how)
+    end
+    _G.run = function(_, args, done)
+        if args[1] == "providers" then
+            assert(not probe_reply, "voice should join the probe already in flight")
+            probe_reply = done
+        elseif args[1] == "sync" then
+            done({online = false}, 0)
+        end
+    end
+    local function reply(providers, code)
+        local done = assert(probe_reply)
+        probe_reply = nil
+        done(providers, code or 0)
+    end
+    local backend = settings({["assistant.voice"] = true, ["assistant.backend"] = "orca"})
+    local controller = assert(loadfile("shell/assistant/controller.luau"))()({
+        provider = function() return "codex" end,
+        value = function(key) return backend[key] and backend[key].value end,
+    })
+    local routed_voice = assert(loadfile("shell/assistant/voice.luau"))()(controller, puppet)
+    routed_voice.configure(backend)
+    local proc = spawned[#spawned]
+    reply(offline)
+
+    local spoken_before = #written
+    proc.line({event = "turn", text = "Is Orca ready yet?"})
+    assert(probe_reply and #written == spoken_before and #chats == 0)
+    reply(offline)
+    assert(#written == spoken_before + 1 and written[#written].message.text == "I can't reach Orca at the moment.")
+
+    proc.line({event = "turn", text = "Did the probe fail?"})
+    reply(nil, 1)
+    assert(written[#written].message.text == "Sorry, that went wrong on my end.")
+
+    proc.line({event = "turn", text = "Read my calendar"})
+    proc.line({event = "barge", continuation = true})
+    proc.line({event = "turn", text = "Read my messages instead"})
+    spoken_before = #written
+    reply(online)
+    assert(#written == spoken_before and #chats == 1 and chats[1].prompt == "Read my messages instead")
+    proc.line({event = "turn", text = "And today's reminders"})
+    assert(not probe_reply and #chats == 1 and #written == spoken_before)
+    chats[1].line({event = "done", conversation = "home"})
+    assert(#chats == 2 and chats[2].prompt == "And today's reminders")
 end
