@@ -44,15 +44,19 @@ def main():
     for path in [upstream, archive, *patches, args.pnpm, args.zstd]:
         if not str(path.resolve()).startswith('/nix/store/') or not path.exists():
             parser.error('input must exist in the immutable store: ' + str(path))
-    if json.loads((upstream / 'package.json').read_text())['version'] != '1.4.268':
+    version = json.loads((upstream / 'package.json').read_text())['version']
+    handoff = json.loads((ROOT / 'integrations/orca/voice-handoff-provenance.json').read_text())
+    compatible = handoff.get('compatibleBases', {}).get(version)
+    if version != handoff['orcaVersion'] and compatible is None:
         parser.error('unsupported upstream version')
+    rebased = compatible['patches'] if compatible else {}
     overlay_handoff = False
     for local in (ROOT / 'integrations/orca').glob('*.patch'):
         matches = [p for p in patches if p.name.endswith('-' + local.name)]
         if args.handoff_overlay and local.name == 'desktop-voice-handoff.patch' and not matches:
             overlay_handoff = True
             continue
-        if not matches or digest(matches[0]) != digest(local):
+        if not matches or digest(matches[0]) != rebased.get(local.name, digest(local)):
             parser.error('selected derivation does not contain the reviewed patch: ' + local.name)
     output.mkdir(parents=True, mode=0o700)
     source = output / 'source'

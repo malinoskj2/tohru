@@ -19,8 +19,9 @@ Apply the handoff patch with
 `python3 integrations/orca/apply-owner-admission.py --stage handoff --source .tmp/current-orca-source`.
 When preparing a pinned derivation without this patch, pass `--handoff-overlay`
 to `tools/verify/prepare-native.py` to apply it from this checkout.
-The shared verify runner and `verify-owner-admission.py` run fifteen test files
-plus the node and CLI typechecks.
+The shared verify runner and `verify-owner-admission.py` run sixteen test files
+plus the node and CLI typechecks. The handoff patch supports the pinned Orca
+1.4.268 and 1.4.281 source stacks recorded in its provenance.
 The native fixtures cover the journal, caller gates, owner request correlation,
 and automatic steering; they do not prove live Home or audible playback.
 See [quick voice](../../docs/configuration.md#quick-voice)

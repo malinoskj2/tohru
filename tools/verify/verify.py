@@ -72,13 +72,20 @@ def doctor(scenario, target, source):
         if source and source.is_dir() and source.is_relative_to(ROOT / '.tmp'):
             required = ['package.json', 'pnpm-lock.yaml', 'node_modules/vitest/vitest.mjs',
                         'node_modules/typescript/bin/tsc']
-            required += runpy.run_path(str(ROOT / 'integrations/orca/verify-owner-admission.py'))['TESTS']
+            native_tests = runpy.run_path(str(ROOT / 'integrations/orca/verify-owner-admission.py'))['native_tests']
+            try:
+                required += native_tests(source)
+            except (OSError, ValueError, KeyError):
+                # The package and supported version have their own preflight checks.
+                pass
             for name in required:
                 check(name, (source / name).is_file(), 'See integrations/orca/README.md for pinned offline preparation')
             check('writable_source', os.access(source, os.W_OK), str(source))
             if (source / 'pnpm-lock.yaml').is_file() and (source / 'package.json').is_file():
                 identity = fingerprint(source)
-                check('source_version', identity['package'] == '1.4.268', identity)
+                handoff = read(ROOT / 'integrations/orca/voice-handoff-provenance.json')
+                supported = {handoff['orcaVersion'], *handoff.get('compatibleBases', {})}
+                check('source_version', identity['package'] in supported, identity)
             patch = ROOT / 'integrations/orca/desktop-voice-handoff.patch'
             applied = subprocess.run(['git', 'apply', '--unsafe-paths', '--directory=' + str(source),
                                       '--reverse', '--check', str(patch)],
@@ -148,7 +155,7 @@ def drive(run, timeout):
         if fingerprint(source) != state['doctor']['source_identity']:
             outcome = 'blocked'
         else:
-            tests = runpy.run_path(str(ROOT / 'integrations/orca/verify-owner-admission.py'))['TESTS']
+            tests = runpy.run_path(str(ROOT / 'integrations/orca/verify-owner-admission.py'))['native_tests'](source)
             node = state['doctor']['tools']['node']
             commands = [[node, 'node_modules/vitest/vitest.mjs', 'run', '--config', 'config/vitest.config.ts',
                          *tests, '--maxWorkers=2'],
@@ -174,7 +181,7 @@ def drive(run, timeout):
                                       'scripted_boundaries': ['provider transport', 'physical audio'],
                                       'host_observation': None}])
     atomic(run / 'assertions.json', {'outcome': outcome, 'checks': assertions,
-                                   'required': 'real CLI generation, persisted content and negative cases' if state['scenario'] == 'session-units' else '9 native files plus both typechecks',
+                                   'required': 'real CLI generation, persisted content and negative cases' if state['scenario'] == 'session-units' else 'configured native tests plus both typechecks',
                                    'actual_commands': len(actions), 'omitted_boundaries': OMITTED})
     atomic(run / 'timings.json', {'started_ns': state['action_start_ns'], 'ended_ns': state['action_end_ns'],
                                 'durations': [a['duration_seconds'] for a in actions], 'performance_claim': None})

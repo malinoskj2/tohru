@@ -32,13 +32,22 @@ def main():
     patch = HERE / name
     if digest(patch) != provenance['patchSha256']:
         parser.error('Patch differs from its reviewed provenance')
-    for name, expected in provenance['baseFiles'].items():
+    version = provenance['orcaVersion']
+    base_files = provenance['baseFiles']
+    if args.stage == 'handoff':
+        version = json.loads((source / 'package.json').read_text())['version']
+        if version != provenance['orcaVersion']:
+            compatible = provenance.get('compatibleBases', {}).get(version)
+            if compatible is None:
+                parser.error(f'Unsupported Orca handoff source version: {version}')
+            base_files = compatible['baseFiles']
+    for name, expected in base_files.items():
         if digest(source / name) != expected:
             parser.error(f'Base differs at {name}; review/rebase instead of forcing application')
     command = ['git', 'apply', '--unsafe-paths', '--directory=' + str(source)]
     subprocess.run([*command, '--check', str(patch)], cwd=ROOT, check=True)
     subprocess.run([*command, str(patch)], cwd=ROOT, check=True)
-    print(f'Applied owner/admission corrections to isolated Orca {provenance["orcaVersion"]}: {source}')
+    print(f'Applied {patch.name} to isolated Orca {version}: {source}')
 
 if __name__ == '__main__':
     main()

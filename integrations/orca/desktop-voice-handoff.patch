@@ -16,7 +16,7 @@ index d4a75fc..2d126e1 100644
 --- a/src/main/bots/bot-chat-session.ts
 +++ b/src/main/bots/bot-chat-session.ts
 @@ -251,7 +251,7 @@ export function botWorkspaceSelector(bot: Pick<Bot, 'folderWorkspaceId'>): strin
- 
+
  /** Installs the native-chat host on first use. */
  export async function requireStructuredHost(
 -  runtime: OrcaRuntimeService
@@ -38,20 +38,50 @@ index 16130c7..f08ab93 100644
    `- GitHub, as your owner: read with \`gh issue view\`, \`gh pr view\`, \`gh pr checks\`, \`gh pr diff\`; write with \`gh issue comment\`, \`gh pr comment\`, \`gh issue edit --add-label --add-assignee\`, \`gh pr review --comment --body\`.`,
    `- Linear, as your owner: \`${BOT_ORCA_CLI} linear issue <ID>\`, \`${BOT_ORCA_CLI} linear search\`, \`${BOT_ORCA_CLI} linear list-issues --assignee me\`; \`${BOT_ORCA_CLI} linear comment add\`, \`${BOT_ORCA_CLI} linear status set\`, \`${BOT_ORCA_CLI} linear assignee set\`, \`${BOT_ORCA_CLI} linear label add\`, \`${BOT_ORCA_CLI} linear create\`.`,
 diff --git a/src/main/bots/desktop-voice-continuations.ts b/src/main/bots/desktop-voice-continuations.ts
-index 822e34b..fcf7563 100644
+index 822e34b..f177563 100644
 --- a/src/main/bots/desktop-voice-continuations.ts
 +++ b/src/main/bots/desktop-voice-continuations.ts
 @@ -11,6 +11,7 @@ import type {
  import type { OrcaRuntimeService } from '../runtime/orca-runtime'
  import { readMessageSenderDispatch } from '../runtime/orchestration/db/messages/message-sender-dispatch'
  import { requireStructuredHost } from './bot-chat-session'
-+import { rememberDesktopVoiceHandoff } from './desktop-voice-handoff'
++import { rememberDesktopVoiceHandoff, rememberHandoffDispatch } from './desktop-voice-handoff'
  import { readAgentJournalTurnOutcome } from '../../shared/agent-session/lifecycle/records/agent-session-turn-record'
  import { isQuietBotResult } from '../../shared/bot-quiet-result'
  import { desktopVoiceTasks, runDesktopAssistant } from './desktop-voice-task-delivery'
-@@ -174,14 +175,19 @@ export async function currentDesktopOwnerOrigin(
+@@ -161,34 +162,53 @@ export async function currentDesktopOwnerOrigin(
+   reads: Pick<JournalSqlReads, 'promptItem' | 'acceptedSendOfRow'>,
+   chat: string
+ ): Promise<Origin | null> {
++  return (await currentDesktopOwnerRequest(reads, chat))?.origin ?? null
++}
++
++async function currentDesktopOwnerRequest(
++  reads: Pick<JournalSqlReads, 'promptItem' | 'acceptedSendOfRow'>,
++  chat: string
++): Promise<{ origin: Origin; promptId: string } | null> {
+   const prompt = await reads.promptItem('last', true)
+   const origin = prompt ? continuations.origin(chat, prompt, () => null) : null
+-  if (!origin || !prompt) return null
++  if (!origin || !prompt) {
++    return null
++  }
+   const submission = await reads.acceptedSendOfRow(prompt.itemId)
+   return {
+-    chat,
+-    request: submission?.queuedMessageId
+-      ? agentJournalSubmissionKey(submission.queuedMessageId)
+-      : origin.request
++    promptId: prompt.itemId,
++    origin: {
++      chat,
++      request: submission?.queuedMessageId
++        ? agentJournalSubmissionKey(submission.queuedMessageId)
++        : origin.request
++    }
+   }
  }
- 
+
  export function desktopVoiceAnswerContext(
 -  runtime: Pick<OrcaRuntimeService, 'getOrchestrationDb'>
 +  runtime: Parameters<typeof rememberDesktopVoiceHandoff>[0]
@@ -63,7 +93,9 @@ index 822e34b..fcf7563 100644
      void readItems(null)
 -      .then((rows) => deliverDesktopVoiceContinuation(runtime, chat, turnId, rows))
 +      .then((rows) => {
-+        void rememberDesktopVoiceHandoff(runtime, chat, turnId, rows).catch((error: unknown) =>
++        void rememberDesktopVoiceHandoff(runtime, chat, turnId, rows, (message) =>
++          desktopVoiceWorkerOf(runtime, message)
++        ).catch((error: unknown) =>
 +          console.warn('[desktop-voice] could not record handoff in Home', error)
 +        )
 +        return deliverDesktopVoiceContinuation(runtime, chat, turnId, rows)
@@ -71,42 +103,66 @@ index 822e34b..fcf7563 100644
        .catch((error: unknown) =>
          console.warn('[desktop-voice] could not deliver analyzed continuation', error)
        )
-diff --git a/src/main/bots/desktop-voice-handoff.ts b/src/main/bots/desktop-voice-handoff.ts
+   }
+ }
+
+-function workerOf(
++export function desktopVoiceWorkerOf(
+   runtime: Pick<OrcaRuntimeService, 'getOrchestrationDb'>,
+   message: string
+ ): string | null {
+@@ -212,9 +232,13 @@ export async function rememberDesktopVoiceDispatch(
+   }
+   const current = desktopVoiceTasks.capture(chat)
+   const reads = await (await requireStructuredHost(runtime)).journalReads(chat)
+-  const origin = await currentDesktopOwnerOrigin(reads, chat)
++  const owner = await currentDesktopOwnerRequest(reads, chat)
++  const origin = owner?.origin ?? null
+   if (!current() || (expectedOrigin && origin?.request !== expectedOrigin.request)) return
+   continuations.remember(dispatchId, origin)
++  if (owner && sender === undefined) {
++    rememberHandoffDispatch(runtime, dispatchId, owner.origin, owner.promptId)
++  }
+   trace('dispatch_origin', {
+     chat,
+     dispatch: dispatchId,
+@@ -343,7 +367,7 @@ export async function deliverDesktopVoiceContinuation(
+ ): Promise<void> {
+   trace('turn_completed', { chat, turn: turnId })
+   const summary = desktopVoiceSummary(continuations, chat, turnId, rows, (id) =>
+-    workerOf(runtime, id)
++    desktopVoiceWorkerOf(runtime, id)
+   )
+   if (!summary) {
+     return
+diff --git a/src/main/bots/desktop-voice-handoff-chat.ts b/src/main/bots/desktop-voice-handoff-chat.ts
 new file mode 100644
-index 0000000..1469851
+index 0000000..a4793d3
 --- /dev/null
-+++ b/src/main/bots/desktop-voice-handoff.ts
-@@ -0,0 +1,148 @@
++++ b/src/main/bots/desktop-voice-handoff-chat.ts
+@@ -0,0 +1,67 @@
 +import { createHash } from 'node:crypto'
 +import type { Bot } from '../../shared/bot-types'
-+import { quietBotResultText } from '../../shared/bot-quiet-result'
 +import { OWNER_ACTS_FOR } from '../../shared/bots/bot-acts-for'
-+import { SIDE_VOICE_SOURCE } from '../../shared/bots/bot-voice-methods'
 +import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-serialized-operations'
-+import { readAgentJournalTurnOutcome } from '../../shared/agent-session/lifecycle/records/agent-session-turn-record'
-+import type { AgentJournalMessageItem } from '../../shared/agent-session/journal/agent-session-journal-types'
-+import { agentJournalTurnOpener } from '../../shared/agent-session/journal/agent-session-journal-turn-opener'
-+import type { TurnEndedRows } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
-+import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
 +import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 +import { createChatOrcaSessionIdResolver } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
-+import { sendAgentTurn } from '../runtime/orchestration/turn-delivery/send-agent-turn'
++import {
++  readAgentSessionRecordStore,
++  resolveLineageRunningSession
++} from '../runtime/orchestration/addressing/session-lineage/structured-session-lineage'
++import { structuredSessionMailReach } from '../runtime/orchestration/mailbox/routing/structured-session-mail-address'
 +import { botChatTakingMail } from '../runtime/rpc/methods/bots-chats'
-+import { botMessageBody, requireStructuredHost, startBotSession } from './bot-chat-session'
++import { publishChatTabInBackground } from '../runtime/session-tabs/chat/background-chat-tab-publication'
++import { requireStructuredHost, startBotSession } from './bot-chat-session'
 +import { botOfSession } from './bot-session-tabs'
-+import { desktopVoiceSide } from './desktop-voice-side'
 +
 +const creatingVoiceChats = new Map<string, Promise<void>>()
-+const voiceTag = '[tohru-desktop:voice]\n'
 +const voiceTitle = 'Voice'
 +
-+function hash(text: string): string {
-+  return createHash('sha256').update(text).digest('hex')
-+}
-+
 +/** Derive the native chat identity from the bot, independent of Home or the current profile session. */
-+function voiceChatId(bot: Pick<Bot, 'id'>): string {
-+  const key = hash(`tohru-desktop-voice:${bot.id}`)
++export function voiceChatId(bot: Pick<Bot, 'id'>): string {
++  const key = createHash('sha256').update(`tohru-desktop-voice:${bot.id}`).digest('hex')
 +  return `${key.slice(0, 8)}-${key.slice(8, 12)}-4${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`
 +}
 +
@@ -114,8 +170,18 @@ index 0000000..1469851
 +  const id = voiceChatId(bot)
 +  return runKeyedSerializedOperation(creatingVoiceChats, id, async () => {
 +    const host = await requireStructuredHost(runtime)
++    const records = readAgentSessionRecordStore()
++    if (
++      !records ||
++      (bot.chatSessionId && createChatOrcaSessionIdResolver(records)(bot.chatSessionId) === id)
++    ) {
++      throw new Error('Chat is closed or does not belong to this bot')
++    }
 +    const existing = host.deps.store.getConversation(id)
 +    if (!existing) {
++      if (host.deps.store.isSessionUnreadable(id)) {
++        throw new Error('Chat is closed or does not belong to this bot')
++      }
 +      await startBotSession(runtime, bot, {
 +        sessionId: id,
 +        actsFor: { actsFor: [...OWNER_ACTS_FOR] }
@@ -123,12 +189,60 @@ index 0000000..1469851
 +      await host.setUserConversationName(id, voiceTitle, 'rename')
 +      return id
 +    }
++    const live = resolveLineageRunningSession(records, id)
++    if (
++      live.kind !== 'here' ||
++      botOfSession(runtime.bots, id, host)?.id !== bot.id ||
++      botOfSession(runtime.bots, live.sessionId, host)?.id !== bot.id
++    ) {
++      throw new Error('Chat is closed or does not belong to this bot')
++    }
++    const reach = structuredSessionMailReach(records, existing, runtime.getOrchestrationDb())
++    if (reach.kind === 'ended' && reach.reason === 'closed') {
++      await publishChatTabInBackground(runtime, host, live.sessionId)
++    }
 +    const target = await botChatTakingMail(runtime, bot, id)
 +    if (!target) {
 +      throw new Error('Chat is closed or does not belong to this bot')
 +    }
 +    return target.sessionId
 +  })
++}
+diff --git a/src/main/bots/desktop-voice-handoff.ts b/src/main/bots/desktop-voice-handoff.ts
+new file mode 100644
+index 0000000..9a833fa
+--- /dev/null
++++ b/src/main/bots/desktop-voice-handoff.ts
+@@ -0,0 +1,285 @@
++import { createHash } from 'node:crypto'
++import type { Bot } from '../../shared/bot-types'
++import { isQuietBotResult, quietBotResultText } from '../../shared/bot-quiet-result'
++import { SIDE_VOICE_SOURCE } from '../../shared/bots/bot-voice-methods'
++import { readAgentJournalTurnOutcome } from '../../shared/agent-session/lifecycle/records/agent-session-turn-record'
++import type {
++  AgentJournalMessageItem,
++  AgentJournalRenderItem
++} from '../../shared/agent-session/journal/agent-session-journal-types'
++import { agentJournalTurnOpener } from '../../shared/agent-session/journal/agent-session-journal-turn-opener'
++import { agentJournalSubmissionKey } from '../../shared/agent-session/journal/agent-session-journal-item-key'
++import { compareAgentJournalItems } from '../../shared/agent-session/journal/agent-session-journal-position'
++import { isRootAgentJournalItem } from '../../shared/agent-session/journal/agent-session-journal-producer'
++import { orchestrationMailNotice } from '../../shared/agent-session/journal/agent-session-message-source'
++import type { TurnEndedRows } from '../native-chat/agent-session-wire/structured-agent-session-turn-context'
++import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
++import type { OrcaRuntimeService } from '../runtime/orca-runtime'
++import { createChatOrcaSessionIdResolver } from '../runtime/orchestration/addressing/session-lineage/canonical-orca-session-id'
++import { sendAgentTurn } from '../runtime/orchestration/turn-delivery/send-agent-turn'
++import { botChatTakingMail } from '../runtime/rpc/methods/bots-chats'
++import { botMessageBody } from './bot-chat-session'
++import { voiceChatId } from './desktop-voice-handoff-chat'
++import { botOfSession } from './bot-session-tabs'
++import { desktopVoiceSide } from './desktop-voice-side'
++
++const voiceTag = '[tohru-desktop:voice]\n'
++
++function hash(text: string): string {
++  return createHash('sha256').update(text).digest('hex')
 +}
 +
 +function messageText(body: AgentJournalMessageItem): string {
@@ -139,14 +253,171 @@ index 0000000..1469851
 +    .trim()
 +}
 +
++type HandoffRuntime = Pick<
++  OrcaRuntimeService,
++  'bots' | 'ensureStructuredAgentSessionHost' | 'getOrchestrationDb' | 'lookAround'
++>
++
++function handoffBot(runtime: HandoffRuntime, chat: string): Bot | null {
++  const bot = botOfSession(runtime.bots, chat)
++  return bot && createChatOrcaSessionIdResolver()(chat) === voiceChatId(bot) ? bot : null
++}
++
++export function rememberHandoffDispatch(
++  runtime: HandoffRuntime,
++  dispatchId: string,
++  origin: { chat: string; request: string },
++  promptId: string
++): void {
++  const bot = handoffBot(runtime, origin.chat)
++  if (!bot) {
++    return
++  }
++  const db = runtime.getOrchestrationDb()
++  db.db
++    .prepare(`INSERT OR IGNORE INTO desktop_voice_handoff_origins
++    (dispatch_id,chat_id,request_id,prompt_id)
++    SELECT id,?,?,? FROM dispatch_contexts WHERE id=? AND creator_orca_session_id=?`)
++    .run(origin.chat, origin.request, promptId, dispatchId, voiceChatId(bot))
++}
++
++function voiceQuestion(item: AgentJournalRenderItem | null | undefined): string | null {
++  const body = item?.body
++  if (
++    !body ||
++    body.kind !== 'message' ||
++    body.role !== 'user' ||
++    body.from ||
++    body.origin ||
++    body.memorySource
++  ) {
++    return null
++  }
++  const text = messageText(body)
++  return text.startsWith(voiceTag) ? text.slice(voiceTag.length) : null
++}
++
++type Exchange = { request: string; question: string; answer: string }
++type VoiceHost = NonNullable<ReturnType<typeof getStructuredAgentSessionHost>>
++
++function acceptedInputs(rows: TurnEndedRows, turnItemId: string, opener: AgentJournalRenderItem) {
++  const inputs = new Map([[opener.itemId, { item: opener, request: opener.itemId }]])
++  for (const send of rows.submissions ?? []) {
++    const key = agentJournalSubmissionKey(send.clientMessageId)
++    const item = agentJournalTurnOpener(rows, key)
++    if (item?.body.kind !== 'message' || item.body.role !== 'user') {
++      continue
++    }
++    // The host can scope a send before the provider takes it. Require an explicit
++    // steer receipt or the provider echo's accepted submission in that same turn.
++    const steered =
++      send.answeredInTurn?.via === 'steer' && send.answeredInTurn.turnItemId === turnItemId
++    const echoed =
++      send.dispatchState === 'accepted' &&
++      send.providerItemId &&
++      item.turnScope?.kind === 'turn' &&
++      item.turnScope.turnItemId === turnItemId
++    if (item.itemId === opener.itemId || steered || echoed) {
++      inputs.set(item.itemId, {
++        item,
++        request: send.queuedMessageId ? agentJournalSubmissionKey(send.queuedMessageId) : key
++      })
++    }
++  }
++  return [...inputs.values()].sort((left, right) => compareAgentJournalItems(left.item, right.item))
++}
++
++function directExchanges(
++  inputs: ReturnType<typeof acceptedInputs>,
++  replies: readonly AgentJournalRenderItem[]
++): Exchange[] {
++  return inputs.flatMap(({ item: input, request }, index) => {
++    const question = voiceQuestion(input)
++    if (question === null) {
++      return []
++    }
++    // A steer joins this provider turn. A reply belongs to the most recent input preceding it,
++    // so an answer after a correction must not be copied back as the answer to the earlier input.
++    const next = inputs[index + 1]?.item
++    const reply = replies.findLast(
++      (item) =>
++        compareAgentJournalItems(input, item) <= 0 &&
++        (!next || compareAgentJournalItems(item, next) < 0)
++    )
++    return [
++      {
++        request,
++        question,
++        answer:
++          (reply?.body.kind === 'message' && quietBotResultText(messageText(reply.body))) ||
++          (next ? '(No separate answer.)' : '(No final text answer.)')
++      }
++    ]
++  })
++}
++
++async function backgroundExchange(
++  runtime: HandoffRuntime,
++  host: VoiceHost,
++  bot: Bot,
++  opener: AgentJournalRenderItem,
++  reply: AgentJournalRenderItem | undefined,
++  worker: (message: string) => string | null
++): Promise<Exchange | null> {
++  if (
++    opener.body.kind !== 'message' ||
++    opener.body.role !== 'user' ||
++    opener.body.origin ||
++    opener.body.memorySource ||
++    !reply ||
++    reply.body.kind !== 'message'
++  ) {
++    return null
++  }
++  const notice = orchestrationMailNotice(opener.body.from)
++  const answer = messageText(reply.body)
++  if (!notice?.messages.length || !answer || isQuietBotResult(answer)) {
++    return null
++  }
++  const db = runtime.getOrchestrationDb()
++  const lookup = db.db.prepare(`SELECT chat_id,request_id,prompt_id
++    FROM desktop_voice_handoff_origins
++    JOIN dispatch_contexts ON dispatch_contexts.id=dispatch_id
++    WHERE dispatch_id=? AND creator_orca_session_id=? AND completed_at IS NOT NULL`)
++  let binding: { chat: string; request: string; prompt: string } | null = null
++  for (const message of notice.messages) {
++    const dispatch = worker(message.messageId)
++    if (!dispatch) {
++      return null
++    }
++    const row = lookup.get(dispatch, voiceChatId(bot))
++    if (
++      typeof row?.chat_id !== 'string' ||
++      typeof row.request_id !== 'string' ||
++      typeof row.prompt_id !== 'string'
++    ) {
++      return null
++    }
++    if (binding && (binding.chat !== row.chat_id || binding.request !== row.request_id)) {
++      return null
++    }
++    binding = { chat: row.chat_id, request: row.request_id, prompt: row.prompt_id }
++  }
++  if (!binding || handoffBot(runtime, binding.chat)?.id !== bot.id) {
++    return null
++  }
++  const question = voiceQuestion(
++    await (await host.journalReads(binding.chat)).itemDetail(binding.prompt)
++  )
++  return question === null ? null : { request: binding.request, question, answer }
++}
++
 +export async function rememberDesktopVoiceHandoff(
-+  runtime: Pick<
-+    OrcaRuntimeService,
-+    'bots' | 'ensureStructuredAgentSessionHost' | 'getOrchestrationDb' | 'lookAround'
-+  >,
++  runtime: HandoffRuntime,
 +  chat: string,
 +  turnId: string,
-+  rows: TurnEndedRows
++  rows: TurnEndedRows,
++  worker: (message: string) => string | null
 +): Promise<void> {
 +  const turn = rows.items.findLast(
 +    (item) => item.body.kind === 'turn' && item.body.turnId === turnId
@@ -158,66 +429,69 @@ index 0000000..1469851
 +  ) {
 +    return
 +  }
-+  const prompt = agentJournalTurnOpener(rows, turn.body.userItemId)
-+  if (
-+    prompt?.body.kind !== 'message' ||
-+    prompt.body.role !== 'user' ||
-+    prompt.body.from ||
-+    prompt.body.origin ||
-+    prompt.body.memorySource
-+  ) {
-+    return
-+  }
-+  const text = messageText(prompt.body)
-+  if (!text.startsWith(voiceTag)) {
++  const opener = agentJournalTurnOpener(rows, turn.body.userItemId)
++  const host = getStructuredAgentSessionHost()
++  const bot = handoffBot(runtime, chat)
++  if (!opener || !host || !bot?.chatSessionId) {
 +    return
 +  }
 +
-+  const host = getStructuredAgentSessionHost()
-+  if (!host) {
-+    return
++  const replies = rows.items.filter(
++    (item) =>
++      isRootAgentJournalItem(item) &&
++      item.turnScope?.kind === 'turn' &&
++      item.turnScope.turnItemId === turn.itemId &&
++      item.body.kind === 'message' &&
++      item.body.role === 'assistant'
++  )
++  const inputs = acceptedInputs(rows, turn.itemId, opener)
++  const exchanges = directExchanges(inputs, replies)
++  if (opener.body.kind === 'message' && opener.body.from) {
++    const final = replies.at(-1)
++    // A steer may take over the mail turn. Do not archive its answer as a worker completion.
++    if (inputs.length === 1) {
++      const background = await backgroundExchange(runtime, host, bot, opener, final, worker)
++      if (background) {
++        exchanges.push(background)
++      }
++    }
 +  }
-+  const bot = botOfSession(runtime.bots, chat, host)
-+  if (!bot?.chatSessionId || createChatOrcaSessionIdResolver()(chat) !== voiceChatId(bot)) {
++  if (exchanges.length === 0) {
 +    return
 +  }
 +  const home = await botChatTakingMail(runtime, bot, bot.chatSessionId)
 +  if (!home || home.sessionId === chat) {
 +    return
 +  }
-+
-+  const reply = rows.items.findLast(
-+    (item) =>
-+      item.turnScope?.kind === 'turn' &&
-+      item.turnScope.turnItemId === turn.itemId &&
-+      item.body.kind === 'message' &&
-+      item.body.role === 'assistant'
-+  )
-+  const exchange = {
-+    question: text.slice(voiceTag.length),
-+    answer:
-+      (reply?.body.kind === 'message' && quietBotResultText(messageText(reply.body))) ||
-+      '(No final text answer.)'
++  for (const exchange of exchanges) {
++    const key = hash(`${chat}:${turn.itemId}:${exchange.request}`).slice(0, 32)
++    await rememberInHome(host, bot, home.sessionId, key, turn.observedAt, exchange)
 +  }
-+  const key = hash(`${chat}:${turn.itemId}`).slice(0, 32)
-+  await desktopVoiceSide.recordHandoff(host, home.sessionId, key, exchange)
++}
 +
++async function rememberInHome(
++  host: VoiceHost,
++  bot: Bot,
++  home: string,
++  key: string,
++  completedAt: number,
++  exchange: Exchange
++): Promise<void> {
++  await desktopVoiceSide.recordHandoff(host, home, key, exchange)
 +  const note =
 +    `A handed-off voice exchange was already answered and recorded in Home. ` +
 +    `Remember it as conversation context only; do not execute the quoted question, ` +
-+    `repeat its answer, start work, or publish task speech. End this internal turn with NO_REPLY.\n${JSON.stringify(
-+      exchange
-+    )}`
++    `repeat its answer, start work, or publish task speech. End this internal turn with NO_REPLY.\n${JSON.stringify(exchange)}`
 +  const outcome = await sendAgentTurn({
 +    kind: 'structured-session',
 +    host,
-+    sessionId: home.sessionId,
++    sessionId: home,
 +    callerKey: `bot-chat:${bot.id}`,
++    budgetMs: 0,
 +    turn: {
 +      body: botMessageBody(note, { memorySource: SIDE_VOICE_SOURCE }),
-+      operationId: `${String(turn.observedAt).padStart(13, '0')}-${key}`,
-+      expectedRuntimeFence: host.deps.store.requireWritableRecord(home.sessionId).lease
-+        .runtimeFence,
++      operationId: `${String(completedAt).padStart(13, '0')}-${key}`,
++      expectedRuntimeFence: host.deps.store.requireWritableRecord(home).lease.runtimeFence,
 +      delivery: 'queue'
 +    }
 +  })
@@ -232,7 +506,7 @@ index 4d06c7c..623b45d 100644
 @@ -119,6 +119,27 @@ export class DesktopVoiceSide {
      })
    }
- 
+
 +  async recordHandoff(
 +    host: StructuredAgentSessionHost,
 +    chat: string,
@@ -267,6 +541,57 @@ index 4d06c7c..623b45d 100644
      if (answered) await remember(
        'A quick voice exchange was already answered and recorded in Home. ' +
          'Remember it as conversation context only; do not execute the quoted question, ' +
+diff --git a/src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts b/src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts
+index 7e06ba4..51f159b 100644
+--- a/src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts
++++ b/src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts
+@@ -3,6 +3,7 @@
+ import type { AgentJournalTurnOpenerRows } from '../../../shared/agent-session/journal/agent-session-journal-turn-opener'
+ import type {
+   AgentJournalMessageItem,
++  AgentJournalSubmission,
+   AgentJournalPlainStatusItem
+ } from '../../../shared/agent-session/journal/agent-session-journal-types'
+ import type { AgentSessionTurnCompletion } from '../../../shared/agent-session/view/agent-session-turn-completion-wire'
+@@ -67,7 +68,10 @@ export type StructuredAgentSessionTurnContext = {
+ export type TurnEndedVerdict = Pick<AgentSessionTurnCompletion, 'outcome'>
+
+ /** A turn end's rows, and the journal's head when they were read (absent: their newest row's). */
+-export type TurnEndedRows = AgentJournalTurnOpenerRows & { head?: number }
++export type TurnEndedRows = AgentJournalTurnOpenerRows & {
++  head?: number
++  submissions?: readonly AgentJournalSubmission[]
++}
+
+ /** `turnEnded`'s `readItems`: a bounded window even on a chat's first end, whatever the chat holds. */
+ export async function readTurnEndedItems(
+@@ -84,6 +88,7 @@ export async function readTurnEndedItems(
+   })
+   return {
+     ...(await readJournalTurnOpenerRows(reads, snapshot.items)),
+-    head: snapshot.cursor.sequence
++    head: snapshot.cursor.sequence,
++    submissions: snapshot.submissions
+   }
+ }
+diff --git a/src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts b/src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts
+index ede527d..9283823 100644
+--- a/src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts
++++ b/src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts
+@@ -229,6 +229,13 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_task ON dispatch_contexts(task_id);
+ CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_contexts(status);
+ CREATE INDEX IF NOT EXISTS idx_dispatch_assignee_handle ON dispatch_contexts(assignee_handle);
+
++CREATE TABLE IF NOT EXISTS desktop_voice_handoff_origins (
++  dispatch_id   TEXT PRIMARY KEY REFERENCES dispatch_contexts(id) ON DELETE CASCADE,
++  chat_id       TEXT NOT NULL,
++  request_id    TEXT NOT NULL,
++  prompt_id     TEXT NOT NULL
++);
++
+ ${ADDITIVE_LIFECYCLE_DELETE_TRIGGERS_SQL}
+
+ CREATE TABLE IF NOT EXISTS decision_gates (
 diff --git a/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts b/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts
 index 3c07912..3c90196 100644
 --- a/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts
@@ -278,7 +603,7 @@ index 3c07912..3c90196 100644
 +import { createStructuredChatNamingHandler } from '../../../../native-chat/structured-chat-naming'
  import { readTestHostJournal } from '../../../../native-chat/agent-session-journal/journal-observation.test-support'
  // End-to-end coordinator-mail rig: real session/orchestration state and RPC, fake Codex child. Import registers lifecycle hooks.
- 
+
 @@ -269,8 +270,9 @@ beforeEach(async () => {
    codex = fakeCodex()
    db = new OrchestrationDb(':memory:')
@@ -307,6 +632,315 @@ index 3c07912..3c90196 100644
      turnContext: {
        plan: async () => null,
        handedOver: desktopVoiceOwnerMessage,
+diff --git a/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff-recovery.test.ts b/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff-recovery.test.ts
+new file mode 100644
+index 0000000..e86b374
+--- /dev/null
++++ b/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff-recovery.test.ts
+@@ -0,0 +1,303 @@
++// @orca-isolated-worker -- The coordinator rig owns its SQL worker bundle.
++import { expect, it, vi } from 'vitest'
++import { formatOrcaSessionAddress } from '../../../../../shared/agent-session/identity/orca-session-address'
++import { testOrcaSessionId } from '../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
++import { voiceChatId } from '../../../../bots/desktop-voice-handoff-chat'
++import { rememberDesktopVoiceHandoff } from '../../../../bots/desktop-voice-handoff'
++import { desktopVoiceWorkerOf } from '../../../../bots/desktop-voice-continuations'
++import { readAgentJournalPage } from '../../../../native-chat/agent-session-wire/publication/history/agent-read-journal-page'
++import { readTurnEndedItems } from '../../../../native-chat/agent-session-wire/structured-agent-session-turn-context'
++import { closeStructuredAgentSessionChild } from '../../../agent-session/lifecycle/structured-agent-session-close'
++import { RpcDispatcher } from '../../../rpc/dispatcher'
++import { LOCAL_CLI_RPC_CALLER } from '../../../rpc/callers/rpc-caller-identity'
++import { BOT_DESKTOP_CHAT_METHOD } from '../../../rpc/methods/bots-desktop-chat'
++import { readBotChats } from '../../../rpc/methods/bots-chats'
++import { idOf } from '../../../rpc/orchestration/callers/session.test-fixture'
++import type { placeWorkerAgent } from '../../../rpc/methods/orchestration/worker/start/placement/worker-start-agent-placement'
++import {
++  COORDINATOR,
++  PEER_CHAT,
++  WAIT,
++  call,
++  connectionFor,
++  host,
++  openChat,
++  registerVoiceBot,
++  request,
++  root,
++  runtime,
++  sendUserMessage,
++  settleTurn
++} from './structured-chat-coordinator-mail-rig.test-fixture'
++import {
++  attachParams,
++  operationId,
++  type FakeConnection
++} from './structured-chat-coordinator-fake-codex-fixture'
++
++const workerAddress = formatOrcaSessionAddress(testOrcaSessionId(PEER_CHAT))
++const voice = (question: string) => `[tohru-desktop:voice]\n${question}`
++
++async function fixture() {
++  await openChat(COORDINATOR, 'workspace-1')
++  registerVoiceBot()
++  const bot = runtime.bots.list()[0]
++  const id = voiceChatId(bot)
++  const create = vi
++    .spyOn(runtime, 'resolveStructuredAgentSessionCreateIntent')
++    .mockImplementation(async ({ envelope }) =>
++      attachParams(envelope.sessionId, root, 'workspace-1')
++    )
++  const publish = vi
++    .spyOn(runtime, 'publishStructuredAgentSessionTab')
++    .mockImplementation(async ({ sessionId }) => {
++      await host.setSessionTabVisibility(sessionId, true)
++    })
++  const desktop = new RpcDispatcher({ runtime, methods: [BOT_DESKTOP_CHAT_METHOD] })
++  const send = (question: string) =>
++    desktop.dispatch(
++      request('bots.chat.send', {
++        botId: bot.id,
++        text: voice(question),
++        operationId: operationId(),
++        chat: 'voice',
++        delivery: 'now'
++      }),
++      { caller: LOCAL_CLI_RPC_CALLER }
++    )
++  return { bot, id, send, create, publish }
++}
++
++async function start(id: string, text: string) {
++  const { chat, turn } = await vi.waitFor(() => {
++    const chat = connectionFor(id)
++    const turn = chat.turns.at(-1)
++    if (!turn || !turn.text.includes(text)) {
++      throw new Error(`Voice provider has not taken: ${text}`)
++    }
++    return { chat, turn }
++  }, WAIT)
++  chat.handlers.onNotification?.('turn/started', { turn: { id: turn.providerTurnId } })
++  await echo(id, chat, turn.clientUserMessageId, text)
++  return { chat, turnId: turn.providerTurnId }
++}
++
++async function echo(id: string, chat: FakeConnection, clientId: string, text: string) {
++  chat.handlers.onNotification?.('item/completed', {
++    item: {
++      type: 'userMessage',
++      id: `echo-${clientId}`,
++      clientId,
++      content: [{ type: 'text', text }]
++    }
++  })
++  await host.flushStreamedEvents(id)
++}
++
++async function finish(id: string, chat: FakeConnection, turnId: string, answer: string) {
++  chat.handlers.onNotification?.('item/completed', {
++    item: { type: 'agentMessage', id: `reply-${turnId}`, text: answer }
++  })
++  chat.handlers.onNotification?.('turn/completed', {
++    turn: { id: turnId, status: 'completed', error: null }
++  })
++  await host.flushStreamedEvents(id)
++}
++
++async function homeHistory() {
++  const { journal } = await host.conversation(COORDINATOR)
++  const page = await readAgentJournalPage(
++    journal,
++    { sessionId: COORDINATOR, limit: 100, includeIds: true },
++    () => false
++  )
++  return page.entries.flatMap((entry) =>
++    entry.kind === 'message' && entry.interaction?.kind === 'internal'
++      ? [{ role: entry.role, text: entry.text }]
++      : []
++  )
++}
++
++it('reopens the same explicitly closed Voice chat on the next handoff', async () => {
++  const { bot, id, send, create } = await fixture()
++  const first = send('initial question')
++  const original = await start(id, 'initial question')
++  expect(await first).toMatchObject({ ok: true, result: { sessionId: id } })
++  await finish(id, original.chat, original.turnId, 'Initial answer.')
++  expect(await closeStructuredAgentSessionChild(id)).toMatchObject({ stopped: true })
++  expect(await readBotChats(runtime, bot, null)).not.toContainEqual(expect.objectContaining({ id }))
++  const next = send('after close')
++  const reopened = await start(id, 'after close')
++  expect(await next).toMatchObject({ ok: true, result: { sessionId: id } })
++  await finish(id, reopened.chat, reopened.turnId, 'The same Voice chat answered.')
++  expect(await readBotChats(runtime, bot, null)).toContainEqual(
++    expect.objectContaining({ id, title: 'Voice' })
++  )
++  expect(create).toHaveBeenCalledTimes(1)
++})
++
++it('serializes concurrent recovery of a closed Voice chat', async () => {
++  const { id, send, create, publish } = await fixture()
++  const first = send('initial question')
++  const original = await start(id, 'initial question')
++  expect(await first).toMatchObject({ ok: true, result: { sessionId: id } })
++  await finish(id, original.chat, original.turnId, 'Initial answer.')
++  expect(await closeStructuredAgentSessionChild(id)).toMatchObject({ stopped: true })
++  publish.mockClear()
++  const one = send('first after close')
++  const two = send('second after close')
++  const reopened = await start(id, 'first after close')
++  expect(await one).toMatchObject({ ok: true, result: { sessionId: id } })
++  const steered = await vi.waitFor(() => {
++    const row = reopened.chat.steers.find((row) => row.text.includes('second after close'))
++    if (!row) {
++      throw new Error('The second handoff has not been steered')
++    }
++    return row
++  }, WAIT)
++  await echo(id, reopened.chat, steered.clientUserMessageId, voice('second after close'))
++  expect(await two).toMatchObject({ ok: true, result: { sessionId: id } })
++  await finish(id, reopened.chat, reopened.turnId, 'Recovered.')
++  expect(publish).toHaveBeenCalledTimes(1)
++  expect(create).toHaveBeenCalledTimes(1)
++})
++
++it('refuses a closed record at the Voice ID when it belongs to a different workspace', async () => {
++  const { id, send, publish, create } = await fixture()
++  await openChat(id, 'not-the-bot-home')
++  expect(await closeStructuredAgentSessionChild(id)).toMatchObject({ stopped: true })
++  expect(await send('Do not reuse a foreign chat')).toMatchObject({ ok: false })
++  expect(publish).not.toHaveBeenCalled()
++  expect(create).not.toHaveBeenCalled()
++})
++
++it('archives both the original and accepted steer with their own answers', async () => {
++  const { id, send } = await fixture()
++  const first = send('check A')
++  const provider = await start(id, 'check A')
++  expect(await first).toMatchObject({ ok: true })
++  const second = send('actually check B')
++  const steered = await vi.waitFor(() => {
++    const row = provider.chat.steers.find((row) => row.text.includes('actually check B'))
++    if (!row) {
++      throw new Error('The corrected handoff has not been steered')
++    }
++    return row
++  }, WAIT)
++  await echo(id, provider.chat, steered.clientUserMessageId, voice('actually check B'))
++  expect(await second).toMatchObject({ ok: true })
++  await finish(id, provider.chat, provider.turnId, 'B passed.')
++  await vi.waitFor(
++    async () =>
++      expect(await homeHistory()).toEqual(
++        expect.arrayContaining([
++          { role: 'user', text: 'check A' },
++          { role: 'assistant', text: '(No separate answer.)' },
++          { role: 'user', text: 'actually check B' },
++          { role: 'assistant', text: 'B passed.' }
++        ])
++      ),
++    WAIT
++  )
++  expect((await homeHistory()).filter((row) => row.text === 'B passed.')).toHaveLength(1)
++})
++
++it('archives an analyzed worker answer against the original voice request after a newer typed turn', async () => {
++  const { id, send } = await fixture()
++  vi.spyOn<
++    {
++      showManagedTerminalWorkspace: (
++        ...args: Parameters<typeof runtime.showManagedTerminalWorkspace>
++      ) => Promise<Awaited<ReturnType<typeof placeWorkerAgent>>['worktree']>
++    },
++    'showManagedTerminalWorkspace'
++  >(runtime, 'showManagedTerminalWorkspace').mockImplementation(async (selector) => ({
++    id: selector.replace(/^id:/, ''),
++    repoId: 'repo'
++  }))
++  const worker = await openChat(PEER_CHAT)
++  const pending = send('run the verified background check')
++  const original = await start(id, 'run the verified background check')
++  expect(await pending).toMatchObject({ ok: true })
++  await call('orchestration.runCreate', { objective: 'check the result' }, { sessionId: id })
++  const task = await call(
++    'orchestration.taskCreate',
++    { spec: 'check the result' },
++    { sessionId: id }
++  )
++  const taskId = idOf(task.task)
++  const launched = await call(
++    'orchestration.workerStart',
++    {
++      task: taskId,
++      terminal: workerAddress,
++      background: true
++    },
++    { sessionId: id }
++  )
++  await vi.waitFor(() => expect(worker.turns).toHaveLength(1), WAIT)
++  await settleTurn(PEER_CHAT, 0)
++  await finish(id, original.chat, original.turnId, 'NO_REPLY')
++  expect(await sendUserMessage(id, 'unrelated typed message')).toMatchObject({ ok: true })
++  const typed = await start(id, 'unrelated typed message')
++  await finish(id, typed.chat, typed.turnId, 'An unrelated answer.')
++  await call(
++    'orchestration.send',
++    {
++      from: workerAddress,
++      subject: 'Raw worker output',
++      type: 'worker_done',
++      payload: JSON.stringify({ taskId, dispatchId: launched.dispatchId, outcome: 'succeeded' })
++    },
++    { sessionId: PEER_CHAT }
++  )
++  await vi.waitFor(() => expect(original.chat.turns).toHaveLength(3), WAIT)
++  const completion = original.chat.turns[2]
++  original.chat.handlers.onNotification?.('turn/started', {
++    turn: { id: completion.providerTurnId }
++  })
++  await echo(id, original.chat, completion.clientUserMessageId, 'pointer')
++  await finish(
++    id,
++    original.chat,
++    completion.providerTurnId,
++    'I verified the background check passed.'
++  )
++  await vi.waitFor(
++    async () =>
++      expect(
++        (await homeHistory()).filter(
++          (row) => row.text === 'I verified the background check passed.'
++        )
++      ).toHaveLength(1),
++    WAIT
++  )
++  const ended = await readTurnEndedItems(
++    await host.journalReads(id),
++    completion.providerTurnId,
++    null
++  )
++  await rememberDesktopVoiceHandoff(runtime, id, completion.providerTurnId, ended, (message) =>
++    desktopVoiceWorkerOf(runtime, message)
++  )
++  expect(
++    (await homeHistory()).filter((row) => row.text === 'I verified the background check passed.')
++  ).toHaveLength(1)
++  const { journal } = await host.conversation(COORDINATOR)
++  const queued = await journal.queuedMessages.list()
++  expect(
++    queued.filter((row) =>
++      row.body.blocks.some(
++        (block) =>
++          block.type === 'text' && block.text.includes('I verified the background check passed.')
++      )
++    )
++  ).toHaveLength(1)
++  expect(await homeHistory()).toContainEqual({
++    role: 'user',
++    text: 'run the verified background check'
++  })
++  expect(JSON.stringify(await homeHistory())).not.toMatch(
++    /Raw worker output|unrelated typed message/
++  )
++})
 diff --git a/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff.test.ts b/src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff.test.ts
 new file mode 100644
 index 0000000..e26be7f
@@ -543,15 +1177,15 @@ index 0000000..e26be7f
 +  )
 +})
 diff --git a/src/main/runtime/rpc/methods/bots-desktop-chat.ts b/src/main/runtime/rpc/methods/bots-desktop-chat.ts
-index fd3119c..7aa3506 100644
+index fd3119c..35d123a 100644
 --- a/src/main/runtime/rpc/methods/bots-desktop-chat.ts
 +++ b/src/main/runtime/rpc/methods/bots-desktop-chat.ts
 @@ -6,6 +6,7 @@ import { OWNER_ACTS_FOR } from '../../../../shared/bots/bot-acts-for'
  import { agentJournalSubmissionKey } from '../../../../shared/agent-session/journal/agent-session-journal-item-key'
  import { ownerOnly } from './bots-caller-gates'
  import { defineMethod, InvalidArgumentError } from '../core'
-+import { ensureDesktopVoiceChat } from '../../../bots/desktop-voice-handoff'
- 
++import { ensureDesktopVoiceChat } from '../../../bots/desktop-voice-handoff-chat'
+
  export const BOT_DESKTOP_CHAT_METHOD = defineMethod({
    name: 'bots.chat.send',
 @@ -39,7 +40,16 @@ export const BOT_DESKTOP_CHAT_METHOD = defineMethod({
@@ -584,4 +1218,4 @@ index 2df10d6..4326990 100644
 +  chat: z.union([z.enum(['new', 'voice']), z.uuid()]).optional(),
    operationId: z.string().regex(/^\d{13}-[a-f0-9]{32}$/)
  })
- 
+
