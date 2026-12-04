@@ -215,6 +215,74 @@ pub fn speakable(text: &str) -> String {
 
 pub const SPOKEN_CHARS: usize = 16384;
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SpeechTone {
+    Neutral,
+    Warm,
+    Gentle,
+    Amused,
+}
+
+impl SpeechTone {
+    pub(crate) fn from_opening(text: &str) -> Self {
+        let opening = normalize(text);
+        let starts_with = |phrases: &[&str]| {
+            phrases.iter().any(|phrase| {
+                opening
+                    .strip_prefix(phrase)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+        };
+        if starts_with(&[
+            "i m sorry",
+            "i am sorry",
+            "i m afraid",
+            "i couldn t",
+            "i wasn t able",
+            "sorry",
+            "unfortunately",
+            "bad news",
+            "that didn t work",
+            "the build failed",
+            "the tests failed",
+        ]) {
+            Self::Gentle
+        } else if starts_with(&[
+            "just kidding",
+            "here s a joke",
+            "here is a joke",
+            "ha",
+            "haha",
+            "that cracked me up",
+        ]) {
+            Self::Amused
+        } else if starts_with(&[
+            "hey",
+            "hi",
+            "hello",
+            "good morning",
+            "good afternoon",
+            "good evening",
+            "good to see you",
+            "nice to see you",
+            "welcome back",
+        ]) {
+            Self::Warm
+        } else {
+            Self::Neutral
+        }
+    }
+
+    pub(crate) fn instruction(self) -> Option<&'static str> {
+        match self {
+            Self::Neutral => None,
+            Self::Warm => Some("Speak with gentle warmth."),
+            Self::Gentle => Some("Speak with quiet empathy in a conversational voice."),
+            Self::Amused => Some("Speak with a hint of amusement."),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SpeechBuffer {
     pending: String,
@@ -340,6 +408,21 @@ pub fn chunks(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_uses_the_opening_cue_and_defaults_to_neutral() {
+        for (opening, expected) in [
+            ("Hey, good to see you.", SpeechTone::Warm),
+            ("I’m sorry, the build failed.", SpeechTone::Gentle),
+            ("Unfortunately, the test failed.", SpeechTone::Gentle),
+            ("Just kidding, I found it.", SpeechTone::Amused),
+            ("The build is running now.", SpeechTone::Neutral),
+            ("Highlighted files are open.", SpeechTone::Neutral),
+            ("", SpeechTone::Neutral),
+        ] {
+            assert_eq!(SpeechTone::from_opening(opening), expected, "{opening}");
+        }
+    }
 
     #[test]
     fn a_decision_label_in_speech_is_not_a_handoff() {

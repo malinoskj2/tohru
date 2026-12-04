@@ -1276,7 +1276,12 @@ impl crate::profile::HighVoice for Listening {
         "listening"
     }
 
-    fn speak(&self, _: &str, _: &dyn Fn() -> bool) -> Result<Option<(Vec<f32>, u32)>, HighError> {
+    fn speak(
+        &self,
+        _: &str,
+        _: policy::SpeechTone,
+        _: &dyn Fn() -> bool,
+    ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
         Ok(None)
     }
 
