@@ -31,6 +31,12 @@ if "--allowedTools" in args and "FAKE_LOOKUP" in os.environ:
 for i, w in enumerate(words):
     text = w if i == 0 else " " + w
     print(json.dumps({"type": "stream_event", "session_id": session, "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}}), flush=True)
+    if i == 4 and (gate := os.environ.get("FAKE_CONTINUE_FILE")):
+        deadline = time.monotonic() + 5
+        while not os.path.exists(gate):
+            if time.monotonic() >= deadline:
+                sys.exit(2)
+            time.sleep(0.01)
     time.sleep(float(os.environ.get("FAKE_DELAY", "0")))
 print(json.dumps({"type": "result", "subtype": "success", "result": " ".join(words), "session_id": session}), flush=True)
 '''
@@ -991,6 +997,53 @@ class OrcaBotBackend(unittest.TestCase):
                              TOHRU_ANTHROPIC_TEST_BASE="https://api.anthropic.com")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("test API base must be http:// with a numeric loopback address and port", result.stderr)
+
+    def test_quick_cli_streams_a_sentence_before_the_provider_finishes(self):
+        profile = self.home / ".config/orca"
+        profile.mkdir(parents=True)
+        with sqlite3.connect(profile / "bot-items.sqlite") as db:
+            db.executescript("""
+                CREATE TABLE items (uid TEXT, number INTEGER, owner_bot_id TEXT, title TEXT,
+                  status TEXT, closed_at INTEGER, question_event INTEGER, last_activity_at INTEGER);
+                CREATE TABLE item_events (id INTEGER, item_uid TEXT, data TEXT, kind TEXT, action INTEGER);
+                CREATE TABLE item_links (item_uid TEXT, kind TEXT, ref TEXT, added_event INTEGER);
+            """)
+        answer = "Paris is the capital. It has many museums."
+        for interrupt in (False, True):
+            with self.subTest(interrupt=interrupt):
+                gate = self.bin / f"continue-{interrupt}"
+                with subprocess.Popen(
+                    [str(HELPER), "chat", "--backend", "orca", "--orca-bot", "Tohru",
+                     "--provider", "orca:Tohru", "--orca-voice-chat", "quick", "--voice",
+                     "--quick-voice-mode", "cli"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    env={**self.env, "XDG_CONFIG_HOME": str(profile.parent), "FAKE_CONTINUE_FILE": str(gate),
+                         "FAKE_ANSWER": json.dumps({"route": "answer", "text": answer,
+                                                    "reason": "conversation"}, separators=(",", ":"))},
+                ) as process:
+                    process.stdin.write("What is the capital of France?")
+                    process.stdin.close()
+                    process.stdin = None
+                    prefix = ""
+                    event = None
+                    for line in process.stdout:
+                        event = json.loads(line)
+                        if event["event"] == "delta":
+                            prefix += event["text"]
+                        if prefix.endswith(". It"):
+                            break
+                    self.assertEqual(prefix, "Paris is the capital. It", event)
+                    self.assertIsNone(process.poll())
+                    if interrupt:
+                        process.send_signal(signal.SIGINT)
+                    else:
+                        gate.touch()
+                    remaining, stderr = process.communicate(timeout=10)
+                    self.assertEqual(process.returncode, 0, stderr)
+                events = [json.loads(line) for line in remaining.splitlines()]
+                suffix = "".join(event["text"] for event in events if event["event"] == "delta")
+                self.assertEqual(suffix, "" if interrupt else " has many museums.")
+                self.assertEqual(events[-1]["event"], "stopped" if interrupt else "done")
 
     def test_quick_replay_returns_a_route_for_fenced_or_invalid_output(self):
         prompt = "You're not being blocked by the background worker right"

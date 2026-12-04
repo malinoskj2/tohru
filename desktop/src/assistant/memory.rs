@@ -9,7 +9,7 @@ use super::{AssistantError, Result};
 use crate::pyjson;
 use crate::pyvalue::py_str;
 
-pub const VOICE_RULE: &str = "This answer will be spoken aloud. Reply in one to three short sentences of plain speech: no markdown, lists, code, links or URLs. If the full answer would be long, give the gist and offer to show the rest in the chat popup. Preserve essential qualifications, uncertainty and tool outcomes; never claim an action succeeded before its tool result. Lead with the answer, use natural spoken wording and avoid reading out paths or technical markup.";
+pub const VOICE_RULE: &str = "This answer will be spoken aloud. Reply in one to three short sentences of plain speech: no markdown, lists, code, links or URLs. Open with the answer or its gist in a complete sentence of about three to six words, or fewer if enough. Use the next sentence for details and skip generic acknowledgements. If the full answer would be long, give the gist and offer to show the rest in the chat popup. Preserve essential qualifications, uncertainty and tool outcomes; never claim an action succeeded before its tool result. Use natural spoken wording and avoid reading out paths or technical markup.";
 pub const TYPED_RULE: &str =
     "This chat is typed: keep the persona to a light touch and use markdown when it helps.";
 pub const MEMORY_TOKENS: usize = 600;
