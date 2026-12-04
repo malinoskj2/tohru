@@ -924,6 +924,19 @@ class OrcaBotBackend(unittest.TestCase):
         metrics = [json.loads(line)["event"] for line in (self.scratch / "home-metrics.jsonl").read_text().splitlines()]
         self.assertEqual(metrics, ["side_ack", "side_response"])
 
+    def test_quick_replay_returns_a_route_for_fenced_or_invalid_output(self):
+        prompt = "You're not being blocked by the background worker right"
+        for output, expected in (
+            ('```json\n{"route":"answer","text":"I can keep talking.","reason":"conversation"}\n```',
+             {"decision": "answer", "reason": "conversation"}),
+            ('not JSON', {"decision": "home", "reason": "responder_failed"}),
+        ):
+            result = self.invoke("quick-state-replay", "--backend", "orca", "--orca-bot", "Tohru",
+                                 "--provider", "claude", stdin=prompt, FAKE_ANSWER=output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), expected)
+        self.assertEqual(self.orca_calls(), [])
+
     def test_quick_idle_work_request_hands_the_owner_turn_to_voice_once(self):
         result = self.quick("Build the feature", FAKE_ANSWER='{"route":"home","text":"I\'ll get on that."}')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1005,10 +1018,11 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertGreaterEqual(metrics[0]["duration_ms"], 0)
         self.assertNotIn("Hello", json.dumps(metrics))
 
-    def test_quick_busy_records_only_one_answer_in_home_and_reads_actual_dispatch(self):
+    def test_quick_busy_records_only_one_answer_in_home_and_includes_snapshot(self):
         self.busy_home()
-        answer = "The build is still running; deploy approval is pending."
-        result = self.quick("How is the build doing?", FAKE_ANSWER=json.dumps({"route":"answer", "text":answer}))
+        answer = "The build is still running."
+        result = self.quick("How is the build doing?", FAKE_ANSWER=json.dumps(
+            {"route": "answer", "text": answer, "reason": "snapshot"}))
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([event["text"] for event in events if event["event"] == "delta"], [answer])
@@ -1020,7 +1034,7 @@ class OrcaBotBackend(unittest.TestCase):
         finishes = self.side_finishes()
         self.assertEqual(len(finishes), 1)
         self.assertNotIn("--unanswered", finishes[0])
-        self.assertTrue(any(call["argv"][:2] == ["orchestration", "worker-show"] and "--full" in call["argv"] for call in self.orca_calls()))
+        self.assertFalse(any(call["argv"][:1] == ["orchestration"] for call in self.orca_calls()))
         model = json.loads(self.fake_claude_log.read_text().splitlines()[-1])
         self.assertIn("--no-session-persistence", model["argv"])
         self.assertIn("--strict-mcp-config", model["argv"])
@@ -1031,9 +1045,9 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertTrue(sent["history"]["entries"][-1]["text"].startswith("FULL HOME CONTEXT detail"))
         self.assertLessEqual(len(sent["history"]["entries"][-1]["text"]), 1201)
         self.assertNotIn("detail " * 1000, model["stdin"])
-        self.assertIn("Approve deploy", model["stdin"])
-        self.assertIn("in_progress", model["stdin"])
-        self.assertIn("ctx_build", sent["records"]["dispatches"]["receipts"])
+        self.assertNotIn("Approve deploy", model["stdin"])
+        self.assertTrue(sent["snapshot"]["unavailable"])
+        self.assertIn("time", sent["snapshot"])
         self.assertTrue(model["orca_env"] == {})
         # Cost: no never-read cache writes, no CLAUDE.md coding instructions, a low-effort reply
         # and Tohru's own system prompt instead of Claude Code's coding-agent prompt.
@@ -1042,7 +1056,9 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertIn("--system-prompt", model["argv"])
         self.assertNotIn("--append-system-prompt", model["argv"])
         self.assertEqual(model["argv"][model["argv"].index("--model") + 1], "claude-sonnet-5-5")
-        self.assertIn("items", sent["records"])
+        decision = json.loads((self.scratch / "quick-decisions.jsonl").read_text())
+        self.assertEqual((decision["decision"], decision["reason"]), ("answer", "snapshot"))
+        self.assertEqual(decision["turn"], finishes[0][finishes[0].index("--request") + 1])
 
     def test_quick_model_effort_and_cache_are_its_own_settings(self):
         config = Path(self.env["XDG_CONFIG_HOME"]) / "tohru/config.toml"
@@ -1056,11 +1072,10 @@ class OrcaBotBackend(unittest.TestCase):
         argv = model["argv"]
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]), ("claude-opus-5-5", "medium"))
         self.assertEqual(model["quick_env"], {"FORCE_PROMPT_CACHING_5M": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"})
-        # The rarely changing records ride in the cached system prompt; per-question ones stay in the message.
-        self.assertIn("Native build", argv[argv.index("--system-prompt") + 1])
+        # The stable system prompt is cached while the per-turn snapshot stays in the message.
+        self.assertNotIn("Native build", argv[argv.index("--system-prompt") + 1])
         sent = json.loads(model["stdin"])
-        self.assertNotIn("items", sent["records"])
-        self.assertIn("ctx_build", sent["records"]["dispatches"]["receipts"])
+        self.assertIn("snapshot", sent)
         config.write_text('[assistant]\nquick_voice_model = "gpt-6"\nquick_voice_effort = "loud"\n')
         self.write_orca_state()
         self.busy_home()
@@ -1193,9 +1208,10 @@ class OrcaBotBackend(unittest.TestCase):
             if mode == "quick":
                 self.busy_home()
             process = self.gated("--orca-voice-chat", mode)
-            # Preparation reads run while the turn settles; nothing is admitted yet.
-            self.wait_for_prepared(3)
-            self.assertGreaterEqual(len(self.orca_calls()), 3)
+            # Home prepares across the settle window. Quick needs no Orca CLI reads before admission.
+            self.wait_for_prepared(3 if mode == "home" else 0)
+            if mode == "quick":
+                self.assertEqual(self.orca_calls(), [])
             self.assertEqual(self.settle_admissions(), [], mode)
             # The owner carried on: the controller interrupts this fragment.
             process.send_signal(signal.SIGINT)
@@ -1213,7 +1229,7 @@ class OrcaBotBackend(unittest.TestCase):
                 self.busy_home()
             env = {"FAKE_ANSWER": json.dumps({"route": "answer", "text": "It's going well."})} if mode == "quick" else {}
             process = self.gated("--orca-voice-chat", mode, **env)
-            self.wait_for_prepared(3)
+            self.wait_for_prepared(3 if mode == "home" else 0)
             self.assertEqual(self.settle_admissions(), [], mode)
             process.stdin.write("settled\n")
             process.stdin.flush()

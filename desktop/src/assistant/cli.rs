@@ -259,6 +259,14 @@ pub enum Command {
         #[arg(long)]
         request: String,
     },
+    /// Time 200 complete voice-state builds against the local Orca stores.
+    QuickStateBenchmark {
+        #[arg(long, default_value = "Tohru")]
+        bot: String,
+    },
+    /// Replay one voice transcript from stdin without admitting a turn or running a handoff.
+    #[command(hide = true)]
+    QuickStateReplay(Box<ChatArgs>),
     NeedsYou {
         #[command(subcommand)]
         command: NeedsYou,
