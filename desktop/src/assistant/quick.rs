@@ -391,7 +391,10 @@ fn log_decision(turn: &str, decision: &str, reason: &str) {
 /// Runs the route model without recording, speaking or following any of its decisions.
 #[must_use]
 pub fn replay(args: &ChatArgs, bot: &str, question: &str) -> Value {
-    let snapshot = super::quick_state::snapshot(bot, question);
+    if crate::youtube::quick_answer(question, super::now_ms()).is_some() {
+        return json!({"decision": "answer", "reason": "snapshot"});
+    }
+    let snapshot = super::quick_state::provider_snapshot(bot, question);
     let state_available = snapshot["unavailable"] != true;
     let payload = json!({"snapshot": snapshot, "owner_question": question});
     let reply = quick_claude(args, QUICK_VOICE_RULE, payload, 20.0, &Run::default());
@@ -643,8 +646,14 @@ pub fn orca_quick_voice(
     };
     let request = uuid::Uuid::new_v4().to_string();
     let started = Instant::now();
+    let local_answer = crate::youtube::quick_answer(prompt, super::now_ms());
+    let private_answer = local_answer.is_some();
     // The HTTPS connection opens while the turn settles, so the answer does not wait on TLS.
-    let client = api_client();
+    let client = if local_answer.is_some() {
+        None
+    } else {
+        api_client()
+    };
     let warming = client
         .clone()
         .map(|client| std::thread::spawn(move || client.warm()));
@@ -709,14 +718,16 @@ pub fn orca_quick_voice(
     let run = Run::new(Some(1.0));
     let interrupted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut streamed = String::new();
-    let decision = {
+    let decision = if let Some(text) = local_answer {
+        ("answer".to_owned(), text, String::new(), "snapshot")
+    } else {
         let flag = std::sync::Arc::clone(&interrupted);
         let guard =
             run.on_signals_with(move || flag.store(true, std::sync::atomic::Ordering::SeqCst))?;
         let decision = if run.stopped() {
             handoff("responder_failed")
         } else {
-            let snapshot = super::quick_state::snapshot(bot_name, prompt);
+            let snapshot = super::quick_state::provider_snapshot(bot_name, prompt);
             let state_available = snapshot["unavailable"] != true;
             let payload = json!({"snapshot": snapshot, "history": quick_history(&receipt), "owner_question": prompt});
             let value = match &client {
@@ -780,7 +791,11 @@ pub fn orca_quick_voice(
         bot_name,
         "finish",
         &request,
-        &text,
+        if private_answer && !interrupted {
+            "Answered using private YouTube context."
+        } else {
+            &text
+        },
         !interrupted && route != "home",
     ) {
         Ok(recorded) => recorded,

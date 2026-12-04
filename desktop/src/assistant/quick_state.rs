@@ -387,11 +387,21 @@ fn locations() -> (PathBuf, PathBuf) {
 }
 
 /// Builds the data passed to the model at the start of each Quick turn.
-pub(super) fn snapshot(bot: &str, question: &str) -> Value {
+pub(super) fn provider_snapshot(bot: &str, question: &str) -> Value {
     let (profile, bots) = locations();
     let now = now_ms();
     build_at(&profile, &bots, bot, question, now)
         .unwrap_or_else(|| json!({"time": time(now), "unavailable": true}))
+}
+
+/// Builds the local snapshot, including context that stays out of provider requests.
+#[must_use]
+pub fn snapshot(bot: &str, question: &str) -> Value {
+    let mut value = provider_snapshot(bot, question);
+    if let Some(video) = crate::youtube::snapshot(now_ms()) {
+        value["youtube"] = video;
+    }
+    value
 }
 
 /// Measures complete snapshot builds against the configured local Orca profile.
