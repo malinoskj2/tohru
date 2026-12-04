@@ -41,6 +41,9 @@ An item marked working and a linked worker recorded as running are different fac
 count is the local Orca record, not proof of process or terminal liveness. A needs_you item
 is waiting on the owner. Never infer granted approval from a question. A missing row, an
 unavailable source or a partial snapshot cannot establish that nothing is running.
+When an item is waiting on the owner and has no ask in the snapshot, hand off to find
+the question if asked for its wording. When the snapshot is unavailable, hand off state
+questions and label ordinary conversation answers with reason "conversation".
 Use current turn steps in history as context, by name and state only. Describe them in plain
 words and never claim completion unless a result shows it. Do not duplicate existing work.
 Use route home for work, changes, approval, or a status check the supplied data cannot answer.
@@ -357,15 +360,20 @@ fn quick_decision(value: &Map<String, Value>) -> Option<Decision> {
     Some((route.to_owned(), text, query, reason))
 }
 
-fn decision_or_home(reply: Option<&Map<String, Value>>) -> Decision {
-    reply.and_then(quick_decision).unwrap_or_else(|| {
-        (
-            "home".to_owned(),
-            String::new(),
-            String::new(),
-            "responder_failed",
-        )
-    })
+fn decision_or_home(reply: Option<&Map<String, Value>>, state_available: bool) -> Decision {
+    match reply.and_then(quick_decision) {
+        Some(decision)
+            if state_available || decision.0 != "answer" || decision.3 == "conversation" =>
+        {
+            decision
+        }
+        Some(_) => handoff("missing_state"),
+        None => handoff("responder_failed"),
+    }
+}
+
+fn handoff(reason: &'static str) -> Decision {
+    ("home".to_owned(), String::new(), String::new(), reason)
 }
 
 fn log_decision(turn: &str, decision: &str, reason: &str) {
@@ -384,9 +392,10 @@ fn log_decision(turn: &str, decision: &str, reason: &str) {
 #[must_use]
 pub fn replay(args: &ChatArgs, bot: &str, question: &str) -> Value {
     let snapshot = super::quick_state::snapshot(bot, question);
+    let state_available = snapshot["unavailable"] != true;
     let payload = json!({"snapshot": snapshot, "owner_question": question});
     let reply = quick_claude(args, QUICK_VOICE_RULE, payload, 20.0, &Run::default());
-    let (decision, _, _, reason) = decision_or_home(reply.as_ref());
+    let (decision, _, _, reason) = decision_or_home(reply.as_ref(), state_available);
     json!({"decision": decision, "reason": reason})
 }
 
@@ -411,9 +420,22 @@ pub fn api_client() -> Option<super::claude_api::Client> {
 
 /// What a streamed quick answer produced: the parsed reply and whether answer text has
 /// already been emitted as deltas.
+#[derive(Debug)]
 pub struct Streamed {
     pub value: Option<Map<String, Value>>,
     pub spoken: String,
+}
+
+fn answer_delta(
+    route: &mut super::claude_api::RouteText,
+    can_stream: bool,
+    delta: &str,
+) -> Option<String> {
+    if !can_stream {
+        return None;
+    }
+    let fresh = route.push(delta);
+    (route.route() == Some("answer") && !fresh.is_empty()).then_some(fresh)
 }
 
 /// Streams answer text as `delta` events, with only the system prompt eligible for caching.
@@ -426,6 +448,9 @@ pub fn quick_api(
     timeout: f64,
     run: &Run,
 ) -> Streamed {
+    // With no snapshot, only a validated conversation answer may be spoken. Its reason
+    // can arrive after the text, so keep the whole response until the routing check.
+    let can_stream = payload["snapshot"]["unavailable"] != true;
     let Prompt {
         model,
         effort,
@@ -456,8 +481,7 @@ pub fn quick_api(
     let result = client.stream(
         &request,
         &mut |delta| {
-            let fresh = route.push(delta);
-            if route.route() == Some("answer") && !fresh.is_empty() {
+            if let Some(fresh) = answer_delta(&mut route, can_stream, delta) {
                 first.get_or_insert_with(|| elapsed_ms(started));
                 out.spoken.push_str(&fresh);
                 emit(json!({"event": "delta", "text": fresh}));
@@ -689,12 +713,13 @@ pub fn orca_quick_voice(
         let flag = std::sync::Arc::clone(&interrupted);
         let guard =
             run.on_signals_with(move || flag.store(true, std::sync::atomic::Ordering::SeqCst))?;
-        let value = if run.stopped() {
-            None
+        let decision = if run.stopped() {
+            handoff("responder_failed")
         } else {
             let snapshot = super::quick_state::snapshot(bot_name, prompt);
+            let state_available = snapshot["unavailable"] != true;
             let payload = json!({"snapshot": snapshot, "history": quick_history(&receipt), "owner_question": prompt});
-            match &client {
+            let value = match &client {
                 Some(client) => {
                     if let Some(warming) = warming {
                         let _ = warming.join();
@@ -709,10 +734,11 @@ pub fn orca_quick_voice(
                     }
                 }
                 None => quick_claude(args, QUICK_VOICE_RULE, payload, 20.0, &run),
-            }
+            };
+            decision_or_home(value.as_ref(), state_available)
         };
         drop(guard);
-        decision_or_home(value.as_ref())
+        decision
     };
     let mut interrupted = interrupted.load(std::sync::atomic::Ordering::SeqCst);
     let (mut route, mut said, query, mut reason) = decision;
@@ -802,4 +828,25 @@ pub fn orca_quick_voice(
     }
     emit(json!({"event": "done", "conversation": chat_id}));
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_snapshot_blocks_api_text_before_the_reason_arrives() {
+        let text = r#"{"route":"answer","text":"The build is running.""#;
+        let reason = r#","reason":"snapshot"}"#;
+        let mut stream = super::super::claude_api::RouteText::default();
+        assert!(answer_delta(&mut stream, false, text).is_none());
+        assert!(answer_delta(&mut stream, false, reason).is_none());
+        let reply = reply_object(&[text, reason].concat()).unwrap();
+        let (route, _, _, reason) = decision_or_home(Some(&reply), false);
+        assert_eq!((route.as_str(), reason), ("home", "missing_state"));
+        assert_eq!(
+            answer_delta(&mut stream, true, text).as_deref(),
+            Some("The build is running.")
+        );
+    }
 }

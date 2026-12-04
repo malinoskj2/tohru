@@ -258,7 +258,7 @@ fn write_metric(file: &str, event: &str, fields: &[(&str, Value)]) -> std::io::R
         .create(true)
         .mode(0o600)
         .open(&path)?;
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     if file.metadata()?.len() > 1024 * 1024 {
         file.set_len(0)?;
     }

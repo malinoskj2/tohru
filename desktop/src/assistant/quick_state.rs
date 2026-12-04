@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags, params};
@@ -18,18 +19,22 @@ const RECENT_LIMIT: usize = 8;
 const SNAPSHOT_BYTES: usize = 850;
 const FINISHED_RESERVE_BYTES: usize = 220;
 const RECENT_MS: i64 = 3 * 60 * 60 * 1000;
+const READ_BUDGET: Duration = Duration::from_millis(15);
 
-// Select only fields used by the voice prompt. The recorded question is the only event text
-// eligible for projection. Descriptions, report bodies, comments and specs stay in Orca.
+// A later comment or status action can change which question Orca considers open.
+// Project only an untouched structured ask, leaving the item status when the history is ambiguous.
 const ITEMS: &str = "
     SELECT i.number, substr(i.title, 1, 160), i.status, i.closed_at,
-           CASE WHEN i.status = 'needs_you' AND json_valid(e.data) THEN
-               substr(COALESCE(json_extract(e.data, '$.ask.questions[0].prompt'),
-                               json_extract(e.data, '$.text')), 1, 160)
+           CASE WHEN i.status = 'needs_you' AND e.kind = 'commented' AND json_valid(e.data)
+                AND NOT EXISTS (
+                    SELECT 1 FROM item_events later WHERE later.item_uid=i.uid AND later.id>e.id
+                      AND (later.kind = 'commented'
+                           OR (later.kind = 'status' AND later.action IS NOT e.action))
+                ) THEN
+               CASE WHEN json_type(e.data, '$.ask.questions[0].prompt') = 'text'
+                    THEN substr(json_extract(e.data, '$.ask.questions[0].prompt'), 1, 160) END
            END,
-           (SELECT json_group_array(ref) FROM
-              (SELECT ref FROM item_links WHERE item_uid=i.uid AND kind='dispatch'
-                 ORDER BY added_event DESC LIMIT 16)),
+           (SELECT json_group_array(ref) FROM item_links WHERE item_uid=i.uid AND kind='dispatch'),
            i.uid
     FROM items i LEFT JOIN item_events e ON i.question_event=e.id AND i.uid=e.item_uid
     WHERE i.owner_bot_id=?1 AND i.status IN (SELECT value FROM json_each(?2))
@@ -41,27 +46,38 @@ const ITEMS: &str = "
 
 // Dispatch links can point to an older step of the same worker. Follow local follow-ups and
 // deduplicate the latest Dispatch per item. No provider, paired host or terminal is queried.
-const WORKERS: &str = "
-    WITH RECURSIVE lineage(id, depth) AS (
-      SELECT value, 0 FROM json_each(?1)
+const LINKED_WORKERS: &str = "
+    WITH RECURSIVE lineage(id) AS (
+      SELECT value FROM json_each(?1)
       UNION
-      SELECT id, 0 FROM dispatch_contexts WHERE origin_ref=?2
+      SELECT id FROM dispatch_contexts WHERE origin_ref=?2
       UNION
-      SELECT next.id, lineage.depth+1 FROM lineage
+      SELECT next.id FROM lineage
       JOIN dispatch_contexts next ON next.follow_up_of_dispatch_id=lineage.id
-      WHERE lineage.depth < 16
+    ),
+    local_workers AS (
+      SELECT d.task_id, d.status, d.completed_at, w.state
+      FROM lineage
+      JOIN dispatch_contexts d ON d.id=lineage.id
+      JOIN worker_dispatches w ON w.dispatch_id=d.id
+      WHERE NOT EXISTS (SELECT 1 FROM dispatch_contexts n WHERE n.follow_up_of_dispatch_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM federated_dispatches f WHERE f.dispatch_id=d.id)
+    )";
+
+const ACTIVE_WORKERS: &str = "
+    SELECT count(*) FROM local_workers w JOIN tasks t ON t.id=w.task_id
+    WHERE w.state='ready' AND w.status='dispatched' AND t.status='dispatched'";
+
+const RECENT_WORKERS: &str = "
+    , finished AS (
+      SELECT task_id, state, CAST(round(unixepoch(completed_at, 'subsec') * 1000) AS INTEGER) AS at
+      FROM local_workers WHERE state IN ('succeeded','failed','stopped','abandoned')
     )
-    SELECT DISTINCT d.id, w.state, substr(t.task_title, 1, 80), d.completed_at,
+    SELECT w.state, substr(t.task_title, 1, 80), w.at,
            CASE WHEN json_valid(t.result) THEN substr(json_extract(t.result, '$.subject'), 1, 80) END
-    FROM lineage
-    JOIN dispatch_contexts d ON d.id=lineage.id
-    JOIN worker_dispatches w ON w.dispatch_id=d.id
-    LEFT JOIN tasks t ON t.id=d.task_id
-    WHERE NOT EXISTS (SELECT 1 FROM dispatch_contexts n WHERE n.follow_up_of_dispatch_id=d.id)
-      AND NOT EXISTS (SELECT 1 FROM federated_dispatches f WHERE f.dispatch_id=d.id)
-      AND ((w.state='ready' AND d.status='dispatched' AND t.status='dispatched')
-           OR (w.state IN ('succeeded','failed','stopped','abandoned') AND d.completed_at IS NOT NULL))
-    ORDER BY d.completed_at DESC LIMIT 64";
+    FROM finished w LEFT JOIN tasks t ON t.id=w.task_id
+    WHERE w.at BETWEEN ?3 AND ?4
+    ORDER BY w.at DESC, w.task_id LIMIT ?5";
 
 #[derive(Deserialize)]
 struct Bot {
@@ -113,9 +129,10 @@ fn bot_id(directory: &Path, name: &str) -> Option<String> {
         })
 }
 
-fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    connection.busy_timeout(std::time::Duration::ZERO)?;
+fn open(path: &Path, deadline: Instant) -> rusqlite::Result<Connection> {
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.progress_handler(512, Some(move || Instant::now() >= deadline))?;
     Ok(connection)
 }
 
@@ -191,51 +208,35 @@ fn worker_results(
     query: &mut rusqlite::Statement<'_>,
     item: &Item,
     since: i64,
-    recent: &mut Vec<ResultRow>,
-) -> rusqlite::Result<usize> {
-    let rows = query.query_map(
-        params![item.dispatches, format!("bot-item:{}", item.uid)],
-        |row| {
-            Ok((
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-            ))
-        },
-    )?;
-    let mut running = 0;
-    for row in rows {
-        let (state, title, completed, subject) = row?;
-        if state == "ready" {
-            running += 1;
-        } else if let Some(at) = completed
-            .as_deref()
-            .and_then(sqlite_time)
-            .filter(|at| *at >= since)
-        {
-            recent.push(ResultRow {
-                at,
-                number: item.number,
-                title: text(
-                    subject
-                        .as_deref()
-                        .or(title.as_deref())
-                        .unwrap_or(&item.title),
-                    64,
-                ),
-                outcome: state,
-            });
-        }
-    }
-    Ok(running)
-}
-
-fn sqlite_time(value: &str) -> Option<i64> {
-    let timestamp = value
-        .parse::<jiff::Timestamp>()
-        .or_else(|_| format!("{value}Z").parse());
-    timestamp.ok().map(jiff::Timestamp::as_millisecond)
+    now: i64,
+) -> rusqlite::Result<Vec<ResultRow>> {
+    query
+        .query_map(
+            params![
+                item.dispatches,
+                format!("bot-item:{}", item.uid),
+                since,
+                now,
+                i64::try_from(RECENT_LIMIT + 1).unwrap_or(i64::MAX)
+            ],
+            |row| {
+                let title: Option<String> = row.get(1)?;
+                let subject: Option<String> = row.get(3)?;
+                Ok(ResultRow {
+                    at: row.get(2)?,
+                    number: item.number,
+                    title: text(
+                        subject
+                            .as_deref()
+                            .or(title.as_deref())
+                            .unwrap_or(&item.title),
+                        64,
+                    ),
+                    outcome: row.get(0)?,
+                })
+            },
+        )?
+        .collect()
 }
 
 fn push_row(bundle: &mut Value, section: &str, row: Value, limit: usize) {
@@ -250,9 +251,33 @@ fn push_row(bundle: &mut Value, section: &str, row: Value, limit: usize) {
     }
 }
 
+fn open_item_row(item: &Item, active: Option<&mut rusqlite::Statement<'_>>) -> Value {
+    let mut row =
+        json!({"item": item.number, "title": text(&item.title, 64), "status": item.status});
+    let running: Option<i64> = active.and_then(|query| {
+        query
+            .query_row(
+                params![item.dispatches, format!("bot-item:{}", item.uid)],
+                |row| row.get(0),
+            )
+            .ok()
+    });
+    if let Some(running) = running {
+        row["workers"] = json!(running);
+    }
+    if let Some(question) = &item.question {
+        let ask = text(question.lines().next().unwrap_or_default(), 95);
+        if !ask.is_empty() {
+            row["ask"] = json!(ask);
+        }
+    }
+    row
+}
+
 fn build_at(profile: &Path, bots: &Path, name: &str, question: &str, now: i64) -> Option<Value> {
+    let deadline = Instant::now() + READ_BUDGET;
     let owner = bot_id(bots, name)?;
-    let db = open(&profile.join("bot-items.sqlite")).ok()?;
+    let db = open(&profile.join("bot-items.sqlite"), deadline).ok()?;
     let since = now - RECENT_MS;
     let open = items(
         &db,
@@ -272,40 +297,25 @@ fn build_at(profile: &Path, bots: &Path, name: &str, question: &str, now: i64) -
         "[]",
     )
     .ok()?;
-    let worker_db = self::open(&profile.join("orchestration.db")).ok();
-    let mut query = worker_db.as_ref().and_then(|db| db.prepare(WORKERS).ok());
-    let mut recent = Vec::new();
+    let worker_db = self::open(&profile.join("orchestration.db"), deadline).ok();
+    let mut active = worker_db.as_ref().and_then(|db| {
+        db.prepare(&format!("{LINKED_WORKERS}{ACTIVE_WORKERS}"))
+            .ok()
+    });
+    let mut finished = worker_db.as_ref().and_then(|db| {
+        db.prepare(&format!("{LINKED_WORKERS}{RECENT_WORKERS}"))
+            .ok()
+    });
     let mut bundle = json!({
         "time": time(now), "open": [], "finished_3h": [],
-        "worker_records": query.is_some(),
+        "worker_records": active.is_some() && finished.is_some(),
         "partial": open.len() > OPEN_LIMIT || closed.len() > RECENT_LIMIT
     });
-    for item in open
-        .iter()
-        .take(OPEN_LIMIT)
-        .chain(closed.iter().take(RECENT_LIMIT))
-    {
-        let running = query
-            .as_mut()
-            .and_then(|query| worker_results(query, item, since, &mut recent).ok());
-        if let Some(at) = item.closed_at {
-            recent.push(ResultRow {
-                at,
-                number: item.number,
-                title: text(&item.title, 64),
-                outcome: item.status.clone(),
-            });
-            continue;
-        }
-        let mut row =
-            json!({"item": item.number, "title": text(&item.title, 64), "status": item.status});
-        if let Some(running) = running {
-            row["workers"] = json!(running);
-        } else {
+    for item in open.iter().take(OPEN_LIMIT) {
+        let row = open_item_row(item, active.as_mut());
+        if row["workers"].is_null() {
             bundle["worker_records"] = json!(false);
-        }
-        if let Some(question) = &item.question {
-            row["ask"] = json!(text(question.lines().next().unwrap_or_default(), 95));
+            bundle["partial"] = json!(true);
         }
         push_row(
             &mut bundle,
@@ -313,6 +323,33 @@ fn build_at(profile: &Path, bots: &Path, name: &str, question: &str, now: i64) -
             row,
             SNAPSHOT_BYTES - FINISHED_RESERVE_BYTES,
         );
+    }
+    let mut recent = Vec::new();
+    for item in open
+        .iter()
+        .take(OPEN_LIMIT)
+        .chain(closed.iter().take(RECENT_LIMIT))
+    {
+        if let Some(results) = finished
+            .as_mut()
+            .and_then(|query| worker_results(query, item, since, now).ok())
+        {
+            if results.len() > RECENT_LIMIT {
+                bundle["partial"] = json!(true);
+            }
+            recent.extend(results);
+        } else {
+            bundle["worker_records"] = json!(false);
+            bundle["partial"] = json!(true);
+        }
+        if let Some(at) = item.closed_at {
+            recent.push(ResultRow {
+                at,
+                number: item.number,
+                title: text(&item.title, 64),
+                outcome: item.status.clone(),
+            });
+        }
     }
     recent.sort_unstable_by(|a, b| b.cmp(a));
     recent.dedup();
@@ -362,7 +399,7 @@ pub fn benchmark(bot: &str) -> io::Result<Value> {
     let mut times = Vec::with_capacity(200);
     let mut largest = 0;
     for _ in 0..200 {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let value = snapshot(bot, "Is the Lyra work progressing?");
         let encoded = crate::pyjson::dumps_unicode(&value);
         times.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -398,7 +435,7 @@ mod tests {
                 "
             CREATE TABLE items (uid TEXT, number INTEGER, owner_bot_id TEXT, title TEXT,
               status TEXT, closed_at INTEGER, question_event INTEGER, last_activity_at INTEGER);
-            CREATE TABLE item_events (id INTEGER, item_uid TEXT, data TEXT);
+            CREATE TABLE item_events (id INTEGER, item_uid TEXT, data TEXT, kind TEXT, action INTEGER);
             CREATE TABLE item_links (item_uid TEXT, kind TEXT, ref TEXT, added_event INTEGER);
         ",
             )
@@ -429,7 +466,8 @@ mod tests {
               ('old', 10, 'owner', 'Old close', 'done', 1000, NULL, 3),
               ('recent', 11, 'owner', 'Recent close', 'done', 1800000000000, NULL, 4);
             INSERT INTO item_events VALUES
-              (4, 'ask', '{"text":"Full comment that must stay private","ask":{"questions":[{"prompt":"Which date?"}]}}');
+              (4, 'ask', '{"text":"Full comment that must stay private","ask":{"questions":[{"prompt":"Which date?"}]}}', 'commented', 4),
+              (5, 'ask', '{"to":"needs_you"}', 'status', 4);
             INSERT INTO item_links VALUES
               ('build', 'dispatch', 'first', 1), ('build', 'dispatch', 'next', 2),
               ('build', 'dispatch', 'remote', 3), ('build', 'dispatch', 'finished', 4);
@@ -498,6 +536,88 @@ mod tests {
                 NOW
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn recent_pages_do_not_hide_active_workers_or_include_old_results() {
+        let (dir, items, workers) = stores();
+        items
+            .execute_batch(
+                "
+            INSERT INTO items VALUES
+              ('build', 7, 'owner', 'Build', 'working', NULL, NULL, 2),
+              ('old', 8, 'owner', 'Old work', 'working', NULL, NULL, 1);
+            INSERT INTO item_links VALUES ('build','dispatch','active',0);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<70)
+              INSERT INTO item_links SELECT 'build','dispatch','finished-'||i,i FROM n;
+        ",
+            )
+            .unwrap();
+        workers.execute_batch("
+            INSERT INTO dispatch_contexts VALUES
+              ('active', NULL, NULL, 'active-task', 'dispatched', NULL),
+              ('old', NULL, 'bot-item:old', 'old-task', 'completed', '2027-01-14 12:00:00'),
+              ('future', NULL, 'bot-item:old', 'future-task', 'completed', '2027-01-16T12:00:00.000Z');
+            INSERT INTO worker_dispatches VALUES ('active','ready'), ('old','succeeded'), ('future','succeeded');
+            INSERT INTO tasks VALUES
+              ('active-task','Active worker','dispatched',NULL),
+              ('old-task','Past result','completed',NULL),
+              ('future-task','Future result','completed',NULL);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<70)
+              INSERT INTO dispatch_contexts
+              SELECT 'finished-'||i,NULL,'bot-item:build','finished-task-'||i,'completed','2027-01-15T07:59:00.000Z'
+              FROM n;
+            INSERT INTO worker_dispatches SELECT id,'succeeded' FROM dispatch_contexts WHERE id LIKE 'finished-%';
+        ").unwrap();
+
+        let snapshot = build_at(dir.path(), &dir.path().join("bots"), "Tohru", "", NOW).unwrap();
+        assert_eq!(snapshot["open"][0]["workers"], 1);
+        assert_eq!(snapshot["open"][1]["workers"], 0);
+        assert_eq!(snapshot["partial"], true);
+        let results = snapshot["finished_3h"].as_array().unwrap();
+        assert!(!results.is_empty());
+        assert!(results.iter().all(|row| row[0] == 7));
+    }
+
+    #[test]
+    fn projects_only_an_untouched_structured_needs_you_question() {
+        let (dir, items, _) = stores();
+        items.execute_batch(r#"
+            INSERT INTO items VALUES
+              ('partial', 1, 'owner', 'Partial answer', 'needs_you', NULL, 1, 3),
+              ('skipped', 2, 'owner', 'Skipped', 'needs_you', NULL, 2, 2),
+              ('plain', 3, 'owner', 'Plain', 'needs_you', NULL, 3, 1);
+            INSERT INTO item_events VALUES
+              (1, 'partial', '{"ask":{"questions":[{"prompt":"First?"},{"prompt":"Second?"}]}}', 'commented', 1),
+              (2, 'skipped', '{"ask":{"questions":[{"prompt":"Skip this?"}]}}', 'commented', 2),
+              (3, 'plain', '{"text":"Private comment body"}', 'commented', 3),
+              (4, 'partial', '{"text":"First? → Yes","answers":"1"}', 'commented', 4),
+              (5, 'skipped', '{"text":"Done","answers":"2","skipped":["Skip this?"]}', 'commented', 5);
+        "#).unwrap();
+        let snapshot = build_at(dir.path(), &dir.path().join("bots"), "Tohru", "", NOW).unwrap();
+        let open = snapshot["open"].as_array().unwrap();
+        assert_eq!(open.len(), 3);
+        assert!(
+            open.iter()
+                .all(|item| item["status"] == "needs_you" && item.get("ask").is_none())
+        );
+        assert!(!snapshot.to_string().contains("Private comment body"));
+    }
+
+    #[test]
+    fn expired_read_deadline_interrupts_an_expensive_statement() {
+        let (dir, _, _) = stores();
+        let connection = open(&dir.path().join("orchestration.db"), Instant::now()).unwrap();
+        let result = connection.query_row(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)
+             SELECT sum(i) FROM n",
+            [],
+            |row| row.get::<_, i64>(0),
+        );
+        assert_eq!(
+            result.unwrap_err().sqlite_error_code(),
+            Some(rusqlite::ErrorCode::OperationInterrupted)
         );
     }
 

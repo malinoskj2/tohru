@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Drive bin/tohru-assistant against fake provider CLIs; nothing reaches a real provider."""
+import fcntl
 import json
 import os
 import sqlite3
@@ -901,8 +902,9 @@ class OrcaBotBackend(unittest.TestCase):
         self.orca_state.write_text(json.dumps(state))
 
     def test_quick_idle_answers_fast_in_the_first_person_without_waking_home(self):
-        answer = "I'm here. Nothing is running right now."
-        result = self.quick("Are you busy?", FAKE_ANSWER=json.dumps({"route": "answer", "text": answer}))
+        answer = "I'm here. How are you?"
+        result = self.quick("Are you there?", FAKE_ANSWER=json.dumps(
+            {"route": "answer", "text": answer, "reason": "conversation"}))
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([event["text"] for event in events if event["event"] == "delta"], [answer])
@@ -915,7 +917,7 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertIn("--always", begins[0])
         state = json.loads(self.orca_state.read_text())
         self.assertEqual(len(state["chats"]), 1)
-        self.assertEqual([entry.get("text") for entry in state["entries"][self.HOME_UUID]][-2:], ["Are you busy?", answer])
+        self.assertEqual([entry.get("text") for entry in state["entries"][self.HOME_UUID]][-2:], ["Are you there?", answer])
         model = json.loads(self.fake_claude_log.read_text().splitlines()[-1])
         self.assertEqual(model["argv"][model["argv"].index("--model") + 1], "claude-sonnet-5-5")
         system = model["argv"][model["argv"].index("--system-prompt") + 1]
@@ -930,6 +932,8 @@ class OrcaBotBackend(unittest.TestCase):
             ('```json\n{"route":"answer","text":"I can keep talking.","reason":"conversation"}\n```',
              {"decision": "answer", "reason": "conversation"}),
             ('not JSON', {"decision": "home", "reason": "responder_failed"}),
+            ('{"route":"answer","text":"Still running.","reason":"snapshot"}',
+             {"decision": "home", "reason": "missing_state"}),
         ):
             result = self.invoke("quick-state-replay", "--backend", "orca", "--orca-bot", "Tohru",
                                  "--provider", "claude", stdin=prompt, FAKE_ANSWER=output)
@@ -1000,7 +1004,7 @@ class OrcaBotBackend(unittest.TestCase):
 
     def test_quick_side_admission_without_a_busy_field_keeps_the_busy_notice(self):
         self.busy_home()
-        result = self.quick("How is it going?", FAKE_ANSWER='{"route":"answer","text":"Still going."}', FAKE_SIDE_NO_BUSY="1")
+        result = self.quick("Are you there?", FAKE_ANSWER='{"route":"answer","text":"I am here.","reason":"conversation"}', FAKE_SIDE_NO_BUSY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([event["text"] for event in events if event["event"] == "voice_notice"],
@@ -1020,9 +1024,9 @@ class OrcaBotBackend(unittest.TestCase):
 
     def test_quick_busy_records_only_one_answer_in_home_and_includes_snapshot(self):
         self.busy_home()
-        answer = "The build is still running."
-        result = self.quick("How is the build doing?", FAKE_ANSWER=json.dumps(
-            {"route": "answer", "text": answer, "reason": "snapshot"}))
+        answer = "I'm here."
+        result = self.quick("Are you there?", FAKE_ANSWER=json.dumps(
+            {"route": "answer", "text": answer, "reason": "conversation"}))
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([event["text"] for event in events if event["event"] == "delta"], [answer])
@@ -1057,8 +1061,32 @@ class OrcaBotBackend(unittest.TestCase):
         self.assertNotIn("--append-system-prompt", model["argv"])
         self.assertEqual(model["argv"][model["argv"].index("--model") + 1], "claude-sonnet-5-5")
         decision = json.loads((self.scratch / "quick-decisions.jsonl").read_text())
-        self.assertEqual((decision["decision"], decision["reason"]), ("answer", "snapshot"))
+        self.assertEqual((decision["decision"], decision["reason"]), ("answer", "conversation"))
         self.assertEqual(decision["turn"], finishes[0][finishes[0].index("--request") + 1])
+
+    def test_quick_cannot_speak_a_state_answer_when_the_snapshot_is_unavailable(self):
+        question = "How is the build doing?"
+        unsupported = "The build is still running."
+        result = self.quick(question, FAKE_ANSWER=json.dumps(
+            {"route": "answer", "text": unsupported, "reason": "snapshot"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(unsupported, result.stdout)
+        self.assertNotIn(unsupported, self.orca_state.read_text())
+        self.assertIn("--unanswered", self.side_finishes()[0])
+        state = json.loads(self.orca_state.read_text())
+        self.assertEqual(state["entries"][self.VOICE_UUID][-2]["text"], "[tohru-desktop:voice]\n" + question)
+        decision = json.loads((self.scratch / "quick-decisions.jsonl").read_text())
+        self.assertEqual((decision["decision"], decision["reason"]), ("home", "missing_state"))
+
+    def test_quick_answer_finishes_while_its_decision_log_is_locked(self):
+        self.scratch.mkdir(mode=0o700)
+        with (self.scratch / "quick-decisions.jsonl").open("a+") as log:
+            fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = self.quick("Are you there?", FAKE_ANSWER=json.dumps(
+                {"route": "answer", "text": "I'm here.", "reason": "conversation"}))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("I'm here.", result.stdout)
+            self.assertEqual(log.read(), "")
 
     def test_quick_model_effort_and_cache_are_its_own_settings(self):
         config = Path(self.env["XDG_CONFIG_HOME"]) / "tohru/config.toml"
@@ -1066,7 +1094,7 @@ class OrcaBotBackend(unittest.TestCase):
         config.write_text('[assistant]\nquick_voice_model = "claude-opus-5-5"\nquick_voice_effort = "medium"\nquick_voice_cache = true\n'
                           '[assistant.models.claude]\nmodel = "claude-haiku-5-5"\n')
         self.busy_home()
-        result = self.quick("How is the build doing?", FAKE_ANSWER='{"route":"answer","text":"Still running."}')
+        result = self.quick("How is your day going?", FAKE_ANSWER='{"route":"answer","text":"Going well.","reason":"conversation"}')
         self.assertEqual(result.returncode, 0, result.stderr)
         model = json.loads(self.fake_claude_log.read_text().splitlines()[-1])
         argv = model["argv"]
@@ -1079,7 +1107,7 @@ class OrcaBotBackend(unittest.TestCase):
         config.write_text('[assistant]\nquick_voice_model = "gpt-6"\nquick_voice_effort = "loud"\n')
         self.write_orca_state()
         self.busy_home()
-        self.assertEqual(self.quick("And now?", FAKE_ANSWER='{"route":"answer","text":"Yes."}').returncode, 0)
+        self.assertEqual(self.quick("Are you there?", FAKE_ANSWER='{"route":"answer","text":"Yes.","reason":"conversation"}').returncode, 0)
         argv = json.loads(self.fake_claude_log.read_text().splitlines()[-1])["argv"]
         self.assertEqual((argv[argv.index("--model") + 1], argv[argv.index("--effort") + 1]), ("claude-sonnet-5-5", "low"))
 
@@ -1137,7 +1165,7 @@ class OrcaBotBackend(unittest.TestCase):
 
     def test_quick_superseded_request_never_speaks_or_starts_work(self):
         self.busy_home()
-        result = self.quick("Are you there?", FAKE_ANSWER='{"route":"answer","text":"Yes."}', FAKE_SIDE_REJECT="1")
+        result = self.quick("Are you there?", FAKE_ANSWER='{"route":"answer","text":"Yes.","reason":"conversation"}', FAKE_SIDE_REJECT="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         events = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual(events[-1]["event"], "stopped")
@@ -1227,7 +1255,7 @@ class OrcaBotBackend(unittest.TestCase):
             self.orca_log.write_text("")
             if mode == "quick":
                 self.busy_home()
-            env = {"FAKE_ANSWER": json.dumps({"route": "answer", "text": "It's going well."})} if mode == "quick" else {}
+            env = {"FAKE_ANSWER": json.dumps({"route": "answer", "text": "It's going well.", "reason": "conversation"})} if mode == "quick" else {}
             process = self.gated("--orca-voice-chat", mode, **env)
             self.wait_for_prepared(3 if mode == "home" else 0)
             self.assertEqual(self.settle_admissions(), [], mode)
