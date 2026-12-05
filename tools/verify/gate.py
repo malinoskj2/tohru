@@ -5,7 +5,7 @@ Stages, each adding findings in what a viewer would see:
   turn     tools/verify/turn.py: head and eye volume, outline pops, ghosts, slides, horn tips, rhythm
   motion   tools/verify/motion.py: whole-silhouette pops, flips, vanishing frames, rigid slides
   flow     dense optical flow: drawing swaps the flow cannot explain, scale pulses, colour drift
-  parts    SAM 2.1 video masks for the crest and each eye: size past the end views, snaps, splits, drops
+  parts    SAM 3.1 video masks for the crest and each eye: size past the end views, snaps, splits, drops
   identity OpenCLIP ViT-H-14 similarity of every frame to the model sheet's nearest view
 A clip passes only when no stage finds anything. The review package (`review/`) holds what the blind
 reviewer gets: the clip at real size and speed, every frame in order at real size, a slowed head
@@ -267,13 +267,13 @@ class Gate:
                                 "head_scale": np.exp(cum).tolist(), "color_drift": drift.tolist(), "color_jump": jumps.tolist()}
         self.stages["flow"] = sum(1 for f in self.findings if f["stage"] == "flow")
 
-    # Stage: SAM 2.1 part tracking.
+    # Stage: SAM 3.1 part tracking.
     def run_parts(self, device):
         import torch
-        from transformers import Sam2VideoModel, Sam2VideoProcessor
-        path = Path(os.environ.get("MODEL_ROOT", "/mnt/ext-ssd/models")) / "by-name/sam2.1"
-        model = Sam2VideoModel.from_pretrained(path).to(device, dtype=torch.bfloat16).eval()
-        proc = Sam2VideoProcessor.from_pretrained(path)
+        from sam3.model_builder import build_sam3_predictor
+
+        if device != "cuda":
+            raise RuntimeError("SAM 3.1 part tracking requires CUDA")
         seq = list(range(self.first, self.last + 1))
         rgb = [turn.composite(self.frames[t], LIGHT) for t in seq]
         f0 = self.F[self.first]
@@ -283,17 +283,31 @@ class Gate:
             return
         ex, ey = eyes[0]["x"], eyes[0]["y"]
         rmax = self.head[2]
-        session = proc.init_video_session(video=[Image.fromarray(r) for r in rgb], inference_device=device, dtype=torch.bfloat16)
+        frame_height, frame_width = rgb[0].shape[:2]
+        model_root = Path(os.environ.get("MODEL_ROOT", Path.home() / ".local/share/models"))
+        sam = Path(os.environ.get("SAM", model_root / "by-name/sam3.1"))
+        matmul_tf32 = torch.backends.cuda.matmul.allow_tf32
+        cudnn_tf32 = torch.backends.cudnn.allow_tf32
+        predictor = build_sam3_predictor(
+            version="sam3.1", checkpoint_path=str(sam / "sam3.1_multiplex.pt"),
+            use_fa3=False, async_loading_frames=False,
+        )
+        session = predictor.handle_request({
+            "type": "start_session",
+            "resource_path": [Image.fromarray(r) for r in rgb],
+            "offload_video_to_cpu": True,
+        })
         names = {}
 
         def prompt(name, points, frame=0, oid=None):
             if oid is None:
                 oid = len(names) + 1
                 names[oid] = name
-            proc.add_inputs_to_inference_session(session, frame_idx=frame, obj_ids=oid, input_points=[[[list(map(float, p)) for p in points]]],
-                                                 input_labels=[[[1] * len(points)]])
-            with torch.inference_mode():
-                model(inference_session=session, frame_idx=frame)
+            predictor.handle_request({
+                "type": "add_prompt", **session, "frame_index": frame,
+                "obj_id": oid, "points": [[x / frame_width, y / frame_height] for x, y in points],
+                "point_labels": [1] * len(points),
+            })
             return oid
 
         def crest_points(fr, ex, ey):
@@ -310,21 +324,37 @@ class Gate:
 
         # The crest is prompted on every tip at both end views, so a correct turn keeps every horn in the
         # track; a horn redrawn, doubled or swollen in between still breaks it.
-        crest = prompt("crest", crest_points(f0, ex, ey))
-        fl = self.F[self.last]
-        el = fl.eyes()[:1]
-        if el:
-            prompt("crest", crest_points(fl, el[0]["x"], el[0]["y"]), frame=len(seq) - 1, oid=crest)
-        for i, e in enumerate(eyes):
-            prompt(f"eye-{i + 1}", [(e["x"], e["y"])])
         masks = {}
-        with torch.inference_mode():
-            for out in model.propagate_in_video_iterator(session):
-                m = proc.post_process_masks([out.pred_masks], original_sizes=[list(rgb[0].shape[:2])], binarize=True)[0]
-                masks[out.frame_idx] = m[:, 0].cpu().numpy()
-        peak_gib = torch.cuda.max_memory_allocated() / 2 ** 30 if device == "cuda" else 0
-        del model, session
-        order = [names[o] for o in sorted(names)]
+        try:
+            crest = prompt("crest", crest_points(f0, ex, ey))
+            fl = self.F[self.last]
+            el = fl.eyes()[:1]
+            if el:
+                prompt("crest", crest_points(fl, el[0]["x"], el[0]["y"]), frame=len(seq) - 1, oid=crest)
+            for i, e in enumerate(eyes):
+                prompt(f"eye-{i + 1}", [(e["x"], e["y"])])
+            for out in predictor.handle_stream_request({
+                "type": "propagate_in_video", **session,
+                "start_frame_index": 0, "propagation_direction": "forward",
+            }):
+                outputs = out["outputs"]
+                by_id = dict(zip(outputs["out_obj_ids"], outputs["out_binary_masks"]))
+                masks[out["frame_index"]] = [
+                    by_id[oid] if oid in by_id else np.zeros((frame_height, frame_width), dtype=bool)
+                    for oid in names
+                ]
+        finally:
+            try:
+                predictor.handle_request({"type": "close_session", **session})
+            finally:
+                # The pinned predictor enters two process-lifetime autocast contexts.
+                predictor.bf16_context.__exit__(None, None, None)
+                predictor.model.tracker.bf16_context.__exit__(None, None, None)
+                torch.backends.cuda.matmul.allow_tf32 = matmul_tf32
+                torch.backends.cudnn.allow_tf32 = cudnn_tf32
+        peak_gib = torch.cuda.max_memory_allocated() / 2 ** 30
+        del predictor
+        order = list(names.values())
         series = {}
         for k, name in enumerate(order):
             area = np.full(self.n, np.nan)
@@ -394,7 +424,9 @@ class Gate:
     def run_identity(self, sheet, device):
         import torch
         import open_clip
-        path = Path(os.environ.get("MODEL_ROOT", "/mnt/ext-ssd/models")) / "by-name/openclip-vit-h-14"
+        model_root = Path(os.environ.get("MODEL_ROOT", Path.home() / ".local/share/models"))
+        selected = Path(os.environ.get("MODEL_LOAD_ROOT", model_root / "by-name"))
+        path = selected / "openclip-vit-h-14"
         model, _, preprocess = open_clip.create_model_and_transforms("ViT-H-14", pretrained=str(path / "open_clip_model.safetensors"))
         model = model.to(device).eval()
 
@@ -560,7 +592,7 @@ def main():
     ap.add_argument("--label", default="clip")
     ap.add_argument("--display-size", type=int, default=166, help="art canvas long side on screen")
     ap.add_argument("--fps", type=float, default=24)
-    ap.add_argument("--deep", action="store_true", help="also run SAM 2.1 part tracking and OpenCLIP identity (GPU; run under gpu-run)")
+    ap.add_argument("--deep", action="store_true", help="also run SAM 3.1 part tracking and OpenCLIP identity (GPU; run under gpu-run)")
     ap.add_argument("--sheet", help="model sheet: a PNG or a folder of RGBA view PNGs (default: Cell 165)")
     ap.add_argument("--approved", help="approved clip for motion.py's calibration (default: the approved right landing)")
     ap.add_argument("--no-motion", action="store_true")
