@@ -123,6 +123,17 @@ assistant = require("assistant/controller")({
 assistant.configure_discord()
 voice = require("assistant/voice")(assistant, puppet, flight)
 voice.configure(tohru_settings.snapshot())
+local refreshing_progress = false
+local function refresh_worker_progress()
+    if refreshing_progress then return end
+    local settings = tohru_settings.snapshot()
+    if settings["assistant.backend"].value ~= "orca" then return end
+    refreshing_progress = true
+    run("tohru-assistant", {"quick-progress-refresh", "--bot=" .. settings["assistant.orca_bot"].value},
+        function() refreshing_progress = false end)
+end
+every(8000, refresh_worker_progress)
+refresh_worker_progress()
 require("assistant/screens")()
 needs_you = require("assistant/needs-you")(function(key) local entry = tohru_settings.snapshot()[key]; return entry and entry.value end, assistant.streaming)
 on("setting_assistant", function()

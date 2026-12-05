@@ -1,5 +1,9 @@
 //! Read-only projection of the local Orca item and orchestration stores.
 
+mod progress;
+
+pub use progress::refresh as refresh_progress;
+
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -160,7 +164,7 @@ fn items(
         .collect()
 }
 
-fn title_terms(question: &str) -> String {
+fn title_terms(question: &str) -> Vec<String> {
     let folded = question
         .chars()
         .take(1024)
@@ -194,14 +198,14 @@ fn title_terms(question: &str) -> String {
                     | "that"
                     | "this"
             )
-            && !words.contains(&word)
+            && !words.iter().any(|previous| previous == word)
         {
-            words.push(word);
+            words.push(word.to_owned());
         }
     }
     words.sort_unstable_by_key(|word| std::cmp::Reverse(word.len()));
     words.truncate(8);
-    json!(words).to_string()
+    words
 }
 
 fn worker_results(
@@ -285,7 +289,7 @@ fn build_at(profile: &Path, bots: &Path, name: &str, question: &str, now: i64) -
         r#"["needs_you","working","waiting","planned"]"#,
         since,
         OPEN_LIMIT,
-        &title_terms(question),
+        &json!(title_terms(question)).to_string(),
     )
     .ok()?;
     let closed = items(
@@ -390,8 +394,10 @@ fn locations() -> (PathBuf, PathBuf) {
 pub(super) fn provider_snapshot(bot: &str, question: &str) -> Value {
     let (profile, bots) = locations();
     let now = now_ms();
-    build_at(&profile, &bots, bot, question, now)
-        .unwrap_or_else(|| json!({"time": time(now), "unavailable": true}))
+    let mut snapshot = build_at(&profile, &bots, bot, question, now)
+        .unwrap_or_else(|| json!({"time": time(now), "unavailable": true}));
+    snapshot["worker_progress"] = progress::snapshot(&profile, bot, question, now);
+    snapshot
 }
 
 /// Builds the local snapshot, including context that stays out of provider requests.
@@ -408,6 +414,7 @@ pub fn snapshot(bot: &str, question: &str) -> Value {
 pub fn benchmark(bot: &str) -> io::Result<Value> {
     let mut times = Vec::with_capacity(200);
     let mut largest = 0;
+    let mut progress_builds = 0;
     for _ in 0..200 {
         let started = Instant::now();
         let value = snapshot(bot, "Is the Lyra work progressing?");
@@ -419,11 +426,18 @@ pub fn benchmark(bot: &str) -> io::Result<Value> {
             ));
         }
         largest = largest.max(encoded.len());
+        if value["worker_progress"]["workers"]
+            .as_array()
+            .is_some_and(|workers| !workers.is_empty())
+        {
+            progress_builds += 1;
+        }
     }
     times.sort_unstable_by(f64::total_cmp);
     Ok(
         json!({"builds": times.len(), "p50_ms": times[99], "p95_ms": times[189],
-              "max_ms": times[199], "largest_bytes": largest, "failures": 0}),
+              "max_ms": times[199], "largest_bytes": largest, "failures": 0,
+              "builds_with_worker_progress": progress_builds}),
     )
 }
 
@@ -433,7 +447,7 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000_000;
 
-    fn stores() -> (tempfile::TempDir, Connection, Connection) {
+    pub(super) fn stores() -> (tempfile::TempDir, Connection, Connection) {
         let dir = tempfile::tempdir().unwrap();
         let bot = dir.path().join("bots/tohru");
         std::fs::create_dir_all(&bot).unwrap();

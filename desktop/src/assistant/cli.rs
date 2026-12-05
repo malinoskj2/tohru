@@ -275,9 +275,20 @@ pub enum Command {
         #[arg(long, default_value = "Tohru")]
         bot: String,
     },
+    /// Refresh the desktop Quick Voice worker cache.
+    #[command(hide = true)]
+    QuickProgressRefresh {
+        #[arg(long)]
+        bot: String,
+    },
     /// Replay one voice transcript from stdin without admitting a turn or running a handoff.
     #[command(hide = true)]
-    QuickStateReplay(Box<ChatArgs>),
+    QuickStateReplay {
+        #[arg(long)]
+        show_text: bool,
+        #[command(flatten)]
+        args: Box<ChatArgs>,
+    },
     NeedsYou {
         #[command(subcommand)]
         command: NeedsYou,

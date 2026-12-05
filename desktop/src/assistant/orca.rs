@@ -239,6 +239,18 @@ fn last_json(raw: &str) -> Option<Value> {
     })
 }
 
+/// Reads a local Orca JSON result with a deadline and a hard stdout cap.
+pub(super) fn profile_read(profile: &Path, argv: &[&str], timeout: Duration) -> Option<Value> {
+    let (exe, _) = orca_executable();
+    let mut command = orca_command(&exe, profile.to_str()?, argv);
+    let output = crate::probe::cancellable(&mut command, timeout, 512 * 1024, &|| false).ok()?;
+    let envelope = last_json(std::str::from_utf8(&output).ok()?.trim())?;
+    if envelope["ok"] == true {
+        return envelope.as_object()?.get("result").cloned();
+    }
+    None
+}
+
 /// Runs an Orca CLI command as an external local caller.
 pub fn orca_call(argv: &[&str], timeout: Duration) -> OrcaReply {
     let (exe, user_data) = orca_executable();

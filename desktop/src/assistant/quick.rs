@@ -38,15 +38,21 @@ Answer greetings, small talk, general knowledge and known status yourself. Use s
 open items, linked workers, Needs you questions and the last three hours of finished results.
 Match a spoken project name to a distinctive word in an item title, regardless of case,
 punctuation or extra words. A working item answers "is it progressing?" with its recorded
-status. If it has a linked worker, mention that fact without guessing the latest milestone.
+status. Match worker_progress by item number, title or task. Use its activity, liveness,
+last activity and milestone to answer how a matching job is going. Describe a milestone as
+the latest report, and never treat it as proof that the current job has finished. If a
+milestone is missing, say what is known about the job. Never invent a report.
+A progress answer usually needs only one sentence for current activity and one for the report.
 You can answer the owner while background work is underway.
 An item marked working and a linked worker recorded as running are different facts. A worker
-count is the local Orca record, not proof of process or terminal liveness. A needs_you item
+count is the local Orca record, not proof of process or terminal liveness. Describe the
+worker as live only when worker_progress says live. An unavailable progress slice means
+live progress is unknown. A needs_you item
 is waiting on the owner. Never infer granted approval from a question. A missing row, an
 unavailable source or a partial snapshot cannot establish that nothing is running.
 When an item is waiting on the owner and has no ask in the snapshot, hand off to find
-the question if asked for its wording. When the snapshot is unavailable, hand off state
-questions and label ordinary conversation answers with reason "conversation".
+the question if asked for its wording. When state data is unavailable for the question,
+hand off the state check and label ordinary conversation answers with reason "conversation".
 Use current turn steps in history as context, by name and state only. Describe them in plain
 words and never claim completion unless a result shows it. Do not duplicate existing work.
 Use route home for work, changes, approval, or a status check the supplied data cannot answer.
@@ -56,7 +62,7 @@ You cannot see the screen: any question about what is on the owner's screen goes
 
 Examples:
 "How's your day?" → {"route":"answer","text":"Going well. How about yours?","reason":"conversation"}
-"Is the build running?" with a matching item and one linked worker → {"route":"answer","text":"The build is running. I have one worker on it.","reason":"snapshot"}
+"How's the Lyra job going?" with a live working Lyra worker and milestone "Regression tests passed" → {"route":"answer","text":"Lyra is still in progress. The last milestone was passing the regression tests.","reason":"snapshot"}
 "You're not being blocked by the background worker, right?" → {"route":"answer","text":"I can keep talking. I'm still working on that in the background.","reason":"conversation"}
 "Is the Lyra work progressing?" with "Lyra: sharp walkthrough" working and one linked worker → {"route":"answer","text":"Lyra is in progress. I have one worker on the walkthrough.","reason":"snapshot"}
 "What do you need from me?" with a matching Needs you question → {"route":"answer","text":"I need you to pick a launch date.","reason":"snapshot"}
@@ -399,14 +405,21 @@ fn log_decision(turn: &str, decision: &str, reason: &str) {
     );
 }
 
+fn snapshot_available(snapshot: &Value) -> bool {
+    snapshot["unavailable"] != true
+        || snapshot["worker_progress"]["workers"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+}
+
 /// Runs the route model without recording, speaking or following any of its decisions.
 #[must_use]
 pub fn replay(args: &ChatArgs, bot: &str, question: &str) -> Value {
-    if crate::youtube::quick_answer(question, super::now_ms()).is_some() {
-        return json!({"decision": "answer", "reason": "snapshot"});
+    if let Some(text) = crate::youtube::quick_answer(question, super::now_ms()) {
+        return json!({"decision": "answer", "reason": "snapshot", "text": text});
     }
     let snapshot = super::quick_state::provider_snapshot(bot, question);
-    let state_available = snapshot["unavailable"] != true;
+    let state_available = snapshot_available(&snapshot);
     let payload = json!({"snapshot": snapshot, "owner_question": question});
     let reply = quick_claude(
         args,
@@ -416,8 +429,8 @@ pub fn replay(args: &ChatArgs, bot: &str, question: &str) -> Value {
         &Run::default(),
         &mut |_| {},
     );
-    let (decision, _, _, reason) = decision_or_home(reply.as_ref(), state_available);
-    json!({"decision": decision, "reason": reason})
+    let (decision, text, _, reason) = decision_or_home(reply.as_ref(), state_available);
+    json!({"decision": decision, "reason": reason, "text": text})
 }
 
 /// The direct API client when `assistant.quick_voice_transport` is `api` and a key is found.
@@ -764,7 +777,7 @@ pub fn orca_quick_voice(
             handoff("responder_failed")
         } else {
             let snapshot = super::quick_state::provider_snapshot(bot_name, prompt);
-            let state_available = snapshot["unavailable"] != true;
+            let state_available = snapshot_available(&snapshot);
             let payload = json!({"snapshot": snapshot, "history": quick_history(&receipt), "owner_question": prompt});
             if let Some(warming) = warming {
                 let _ = warming.join();

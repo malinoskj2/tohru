@@ -43,7 +43,12 @@ fn run(command: Command) -> Result<u8> {
             emit(measured);
             Ok(u8::from(over_budget))
         }
-        Command::QuickStateReplay(args) => {
+        Command::QuickProgressRefresh { bot } => {
+            tohru_desktop::assistant::quick_state::refresh_progress(&bot)
+                .map_err(|error| AssistantError::Exit(error.to_string()))?;
+            Ok(0)
+        }
+        Command::QuickStateReplay { args, show_text } => {
             let (_, bot, ..) = resolve_backend_config(&args.backend);
             let mut turn = String::new();
             std::io::stdin().take(8_193).read_to_string(&mut turn)?;
@@ -52,7 +57,11 @@ fn run(command: Command) -> Result<u8> {
                     "Supply one voice transcript on stdin".into(),
                 ));
             }
-            emit(quick::replay(&args, &bot, turn.trim()));
+            let mut replay = quick::replay(&args, &bot, turn.trim());
+            if !show_text && let Some(fields) = replay.as_object_mut() {
+                fields.shift_remove("text");
+            }
+            emit(replay);
             Ok(0)
         }
         Command::VoiceReady {
