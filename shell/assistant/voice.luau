@@ -205,11 +205,16 @@ return function(assistant, puppet, flight, service_executable)
         local job = {token = token}
         ack_jobs[token] = job
         local args = {"ack"}
+        if assistant.quick_voice_mode then
+            args[#args + 1] = "--quick-voice-mode"
+            args[#args + 1] = assistant.quick_voice_mode()
+        end
         for _, arg in ipairs(persona) do args[#args + 1] = arg end
         job.id = spawn("tohru-assistant", args, function(raw)
-            if job.retired then return end
             local ok, event = pcall(json.decode, raw)
-            if not ok or type(event) ~= "table" or event.event ~= "ack" then return end
+            if not ok or type(event) ~= "table" then return end
+            if assistant.anthropic_event and assistant.anthropic_event(event) then return end
+            if job.retired or event.event ~= "ack" then return end
             job.when = event.when == "now" and "now" or (event.when == "late" and "late" or "none")
             job.text = tostring(event.text or "")
             if job.when ~= "none" and job.text ~= "" and ack_jobs[token] == job then send({cmd = "prepare", texts = {job.text}}) end

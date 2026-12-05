@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Six authored cloud samples, isolated local history, no tools or live conversations.
+"""Six authored samples, isolated local history, no tools or live conversations.
 
-Explicit invocation spends up to six provider calls; output contains metadata only.
+Claude uses a loopback fixture. Output contains metadata only.
 """
 import json
 import argparse
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
+
+from anthropic_fixture import mock_env
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [
@@ -23,9 +24,9 @@ CASES = [
 def main():
     folder = ROOT / '.tmp' / ('semantic-cloud-' + str(time.time_ns()))
     folder.mkdir(parents=True)
-    env = {**os.environ, 'TOHRU_ASSISTANT_DATA': str(folder / 'data'),
+    env = {**mock_env(os.environ, folder / 'claude'), 'TOHRU_ASSISTANT_DATA': str(folder / 'data'),
            'TOHRU_ASSISTANT_SCRATCH': str(folder / 'scratch')}
-    helper = [sys.executable, str(ROOT / 'bin/tohru-assistant')]
+    helper = [str(ROOT / 'bin/tohru-assistant')]
     rows = []
     options = argparse.ArgumentParser()
     options.add_argument('--limit', type=int, choices=range(1, 7), default=6)

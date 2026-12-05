@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Drive bin/tohru-assistant against fake provider CLIs; nothing reaches a real provider."""
 import fcntl
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import sqlite3
@@ -8,6 +9,7 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -117,6 +119,7 @@ class Assistant(unittest.TestCase):
             "XDG_CONFIG_HOME": str(root / "xdg-config"),
             "TOHRU_ASSISTANT_DATA": str(self.data),
             "TOHRU_ASSISTANT_SCRATCH": str(self.scratch),
+            "TOHRU_ANTHROPIC_TEST_BASE": "off",
             "FAKE_LOG": str(self.log),
             "FAKE_SIGNED_IN": "1",
         }
@@ -926,6 +929,69 @@ class OrcaBotBackend(unittest.TestCase):
         metrics = [json.loads(line)["event"] for line in (self.scratch / "home-metrics.jsonl").read_text().splitlines()]
         self.assertEqual(metrics, ["side_ack", "side_response"])
 
+    def test_billing_failure_falls_back_and_later_helpers_skip_the_api(self):
+        for failure_path, status in (("/v1/models?limit=1", 400), ("/v1/messages", 402)):
+            with self.subTest(failure_path=failure_path):
+                requests = []
+
+                class Billing(BaseHTTPRequestHandler):
+                    def reply(self):
+                        requests.append((self.path, self.headers["x-api-key"]))
+                        body = {"error": {"type": "invalid_request_error",
+                                          "message": "Your credit balance is too low to access the Anthropic API."}}
+                        self.send_response(status)
+                        self.end_headers()
+                        self.wfile.write(json.dumps(body).encode())
+
+                    do_GET = do_POST = reply
+
+                    def log_message(self, *_):
+                        pass
+
+                with HTTPServer(("127.0.0.1", 0), Billing) as api:
+                    thread = threading.Thread(target=api.serve_forever)
+                    thread.start()
+                    try:
+                        env = {"TOHRU_ANTHROPIC_TEST_BASE": f"http://127.0.0.1:{api.server_port}",
+                               "ANTHROPIC_API_KEY": "ignored-test-sentinel"}
+                        quick = ("chat", "--backend", "orca", "--orca-bot", "Tohru", "--provider",
+                                 "orca:Tohru", "--orca-voice-chat", "quick", "--voice", "--quick-voice-mode")
+                        answer = '{"route":"answer","text":"I am here.","reason":"conversation"}'
+                        ack = '{"when":"now","text":"I will check that."}'
+                        if failure_path.startswith("/v1/models"):
+                            first = self.invoke(*quick, "desktop", stdin="Are you there?", FAKE_ANSWER=answer, **env)
+                            reply_event = {"event": "delta", "text": "I am here."}
+                        else:
+                            first = self.invoke("ack", "--quick-voice-mode", "desktop",
+                                                stdin='{"text":"Check the build"}', FAKE_ANSWER=ack, **env)
+                            reply_event = {"event": "ack", "when": "now", "text": "I will check that."}
+                        self.assertEqual(first.returncode, 0, first.stderr)
+                        events = [json.loads(line) for line in first.stdout.splitlines()]
+                        self.assertIn(reply_event, events)
+                        self.assertEqual([e["disabled"] for e in events if "disabled" in e],
+                                         ["credits or billing blocked the request"])
+
+                        later = self.invoke(*quick, "cli", stdin="Are you still there?",
+                                            FAKE_ANSWER=answer, **env)
+                        self.assertEqual(later.returncode, 0, later.stderr)
+                        self.assertIn({"event": "delta", "text": "I am here."},
+                                      [json.loads(line) for line in later.stdout.splitlines()])
+                        later_ack = self.invoke("ack", "--quick-voice-mode", "cli", stdin='{"text":"Check the build"}',
+                                                FAKE_ANSWER=ack, **env)
+                        self.assertEqual(later_ack.returncode, 0, later_ack.stderr)
+                        self.assertEqual(json.loads(later_ack.stdout),
+                                         {"event": "ack", "when": "now", "text": "I will check that."})
+                        self.assertEqual(requests, [(failure_path, "test-key")])
+                    finally:
+                        api.shutdown()
+                        thread.join()
+
+    def test_mock_scope_rejects_the_live_endpoint(self):
+        result = self.invoke("ack", stdin='{"text":"Check the build"}',
+                             TOHRU_ANTHROPIC_TEST_BASE="https://api.anthropic.com")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("test API base must be http:// with a numeric loopback address and port", result.stderr)
+
     def test_quick_replay_returns_a_route_for_fenced_or_invalid_output(self):
         prompt = "You're not being blocked by the background worker right"
         for output, expected in (
@@ -1388,6 +1454,7 @@ class OrcaBotBackend(unittest.TestCase):
             "XDG_CONFIG_HOME": str(root / "xdg-config"),
             "TOHRU_ASSISTANT_DATA": str(self.data),
             "TOHRU_ASSISTANT_SCRATCH": str(self.scratch),
+            "TOHRU_ANTHROPIC_TEST_BASE": "off",
             "TOHRU_ORCA_BIN": str(self.bin / "orca"),
             "TOHRU_ORCA_BOTS_DIR": str(self.bots),
             "TOHRU_ORCA_POLL_MS": "20",

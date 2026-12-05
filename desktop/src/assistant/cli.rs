@@ -24,6 +24,13 @@ pub enum VoiceChat {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum QuickVoiceMode {
+    Standalone,
+    Desktop,
+    Cli,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Offline {
     Error,
     Local,
@@ -88,6 +95,8 @@ pub struct ChatArgs {
     pub new_chat: bool,
     #[arg(long)]
     pub voice: bool,
+    #[arg(long, hide = true, value_enum, default_value_t = QuickVoiceMode::Standalone)]
+    pub quick_voice_mode: QuickVoiceMode,
     #[arg(long)]
     pub draft: bool,
     /// Read the prompt as one JSON line, then admit nothing until a 'settled' line.
@@ -131,6 +140,8 @@ pub struct ChatArgs {
 /// Reads the owner's words as `{"text": ...}` on stdin.
 #[derive(Args, Clone, Debug)]
 pub struct AckArgs {
+    #[arg(long, hide = true, value_enum, default_value_t = QuickVoiceMode::Standalone)]
+    pub quick_voice_mode: QuickVoiceMode,
     #[arg(long, value_enum, default_value_t = Switch::On)]
     pub persona: Switch,
     #[arg(long = "persona-file", default_value = "")]

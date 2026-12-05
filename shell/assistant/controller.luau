@@ -14,6 +14,25 @@ return function(settings)
     local pending_commit = nil
     local pending_voice_probe = nil
     local settled_turn = nil
+    -- Each voice turn and acknowledgement starts a new helper. Keep their shared
+    -- API state here for the lifetime of the desktop shell.
+    local anthropic_disabled, anthropic_connect_failures = false, 0
+    local function quick_voice_mode() return anthropic_disabled and "cli" or "desktop" end
+    local function anthropic_event(event)
+        if event.event ~= "anthropic_api" then return false end
+        if anthropic_disabled then return true end
+        local reason = event.disabled
+        if event.connected then anthropic_connect_failures = 0 end
+        if event.connection_failed then
+            anthropic_connect_failures = anthropic_connect_failures + 1
+            if anthropic_connect_failures >= 3 then reason = "repeated connection failures" end
+        end
+        if reason then
+            anthropic_disabled = true
+            log("tohru-assistant: direct Anthropic API disabled until restart (" .. reason .. ")")
+        end
+        return true
+    end
     local DRAFT_PROVIDERS = {claude = true, codex = true}
     local DRAFT_NEEDS_TOOLS = "<<needs-tools>>"
     local function has_needs_tools(value)
@@ -483,7 +502,11 @@ return function(settings)
         elseif not cid and is_orca() and want_new_chat and not voice and not is_draft then
             args[#args + 1] = "--new-chat"
         end
-        if voice then args[#args + 1] = "--voice" end
+        if voice then
+            args[#args + 1] = "--voice"
+            args[#args + 1] = "--quick-voice-mode"
+            args[#args + 1] = quick_voice_mode()
+        end
         if opts and opts.draft then args[#args + 1] = "--draft" end
         if opts and opts.semantic then args[#args + 1] = "--semantic" end
         if opts and opts.interrupted and opts.interrupted ~= "" then
@@ -536,6 +559,7 @@ return function(settings)
         mine.id = spawn(helper, args, function(line)
             local event = decode(line)
             if not event then return end
+            if anthropic_event(event) then return end
             if mine.following then
                 follow_event(mine, event)
                 return
@@ -1115,6 +1139,8 @@ return function(settings)
         signin = signin,
         settle = function() if #providers > 0 then settle() end end,
         configure = configure,
+        anthropic_event = anthropic_event,
+        quick_voice_mode = quick_voice_mode,
         -- Voice: one conversation per spell of conversation mode; answers go to the provider in use.
         ask = function(prompt, voice_conversation, opts, still_current)
             if live or pending_commit or pending_voice_probe then return false, "busy" end

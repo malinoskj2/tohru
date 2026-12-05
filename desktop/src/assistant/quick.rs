@@ -404,7 +404,10 @@ pub fn replay(args: &ChatArgs, bot: &str, question: &str) -> Value {
 
 /// The direct API client when `assistant.quick_voice_transport` is `api` and a key is found.
 #[must_use]
-pub fn api_client() -> Option<super::claude_api::Client> {
+pub(super) fn api_client(mode: super::cli::QuickVoiceMode) -> Option<super::claude_api::Client> {
+    if mode == super::cli::QuickVoiceMode::Cli || super::claude_api::is_disabled() {
+        return None;
+    }
     let settings = assistant_settings();
     if settings
         .get("assistant.quick_voice_transport")
@@ -418,7 +421,7 @@ pub fn api_client() -> Option<super::claude_api::Client> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    super::claude_api::api_key(&file).map(super::claude_api::Client::new)
+    super::claude_api::configured_client(&file, mode)
 }
 
 /// What a streamed quick answer produced: the parsed reply and whether answer text has
@@ -649,10 +652,10 @@ pub fn orca_quick_voice(
     let local_answer = crate::youtube::quick_answer(prompt, super::now_ms());
     let private_answer = local_answer.is_some();
     // The HTTPS connection opens while the turn settles, so the answer does not wait on TLS.
-    let client = if local_answer.is_some() {
+    let client = if private_answer {
         None
     } else {
-        api_client()
+        api_client(args.quick_voice_mode)
     };
     let warming = client
         .clone()
@@ -730,11 +733,11 @@ pub fn orca_quick_voice(
             let snapshot = super::quick_state::provider_snapshot(bot_name, prompt);
             let state_available = snapshot["unavailable"] != true;
             let payload = json!({"snapshot": snapshot, "history": quick_history(&receipt), "owner_question": prompt});
-            let value = match &client {
+            if let Some(warming) = warming {
+                let _ = warming.join();
+            }
+            let value = match client.as_ref().filter(|client| !client.is_disabled()) {
                 Some(client) => {
-                    if let Some(warming) = warming {
-                        let _ = warming.join();
-                    }
                     let answer =
                         quick_api(client, args, QUICK_VOICE_RULE, payload.clone(), 20.0, &run);
                     streamed = answer.spoken;

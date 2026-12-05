@@ -2,7 +2,7 @@
 """End of user speech to first audible PCM, per reply path and voice profile.
 
 Runs the packaged voice service with real VAD, ASR, Smart Turn and TTS models behind fake
-parec/pacat/pactl, and the real tohru-assistant helper with the real Claude CLI behind it.
+parec/pacat/pactl, and the real tohru-assistant helper with a loopback Anthropic fixture.
 A fake parec streams spoken WAVs in real time and records when each utterance's last
 audible sample would have reached the application; a fake pacat records when the first
 audible sample of each playback stream arrives. Their difference is the measured latency.
@@ -27,6 +27,8 @@ import sys
 import threading
 import time
 import wave
+
+from anthropic_fixture import mock_env
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = Path(os.environ.get("MODEL_ROOT", "/missing")) / "by-name"
@@ -320,7 +322,7 @@ class Harness:
             shutil.rmtree(state)
         for sub in ("data", "scratch", "xdg-config", "xdg-data", "xdg-state"):
             (state / sub).mkdir(parents=True)
-        self.helper_env = dict(os.environ, TOHRU_ASSISTANT_DATA=str(state / "data"),
+        self.helper_env = dict(mock_env(os.environ, state / "claude"), TOHRU_ASSISTANT_DATA=str(state / "data"),
                                TOHRU_ASSISTANT_SCRATCH=str(state / "scratch"),
                                XDG_CONFIG_HOME=str(state / "xdg-config"), XDG_DATA_HOME=str(state / "xdg-data"),
                                XDG_STATE_HOME=str(state / "xdg-state"), ORCA_USER_DATA_PATH=str(orca),

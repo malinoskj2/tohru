@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded live text-only comparison via production adapters; never opens audio.
 
-32 ephemeral Codex calls, plus one Claude availability sample. No tools/MCP or
+32 ephemeral Codex calls, plus one loopback Claude sample. No tools/MCP or
 persisted conversations. Authored quality rubrics are fixed before execution.
 """
 import importlib.machinery
@@ -13,12 +13,9 @@ from pathlib import Path
 import sys
 import time
 
+from anthropic_fixture import mock_env
+
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'bin'))
-loader = importlib.machinery.SourceFileLoader('assistant_bench', str(ROOT / 'bin/tohru-assistant'))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-a = importlib.util.module_from_spec(spec)
-loader.exec_module(a)
 
 CASES = [
     ('lookup', 'Why is a hash-map lookup usually fast, and is constant time guaranteed? Keep it to two short spoken sentences.',
@@ -52,6 +49,14 @@ def main():
         ]
     folder = ROOT / '.tmp' / ('voice-models-' + str(time.time_ns()))
     folder.mkdir(parents=True)
+    env = mock_env(os.environ, folder / 'claude')
+    os.environ.clear()
+    os.environ.update(env)
+    sys.path.insert(0, str(ROOT / 'bin'))
+    loader = importlib.machinery.SourceFileLoader('assistant_bench', str(ROOT / 'bin/tohru-assistant'))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    a = importlib.util.module_from_spec(spec)
+    loader.exec_module(a)
     a.SCRATCH = folder / 'scratch'
     rows = []
     def sample(provider, model, effort, case, repetition):
