@@ -18,10 +18,11 @@ class BlindReview(unittest.TestCase):
         claude = self.work / "claude"
         claude.write_text(
             f"#!{sys.executable}\n"
-            "import json, os\n"
+            "import json, os, sys\n"
             "from pathlib import Path\n"
             f"keys = {(*AUTH_VARS, 'CLAUDE_CONFIG_DIR')!r}\n"
-            "Path(os.environ['RECEIPT']).write_text(json.dumps({k: os.environ.get(k) for k in keys}))\n"
+            "receipt = {'env': {k: os.environ.get(k) for k in keys}, 'argv': sys.argv[1:]}\n"
+            "Path(os.environ['RECEIPT']).write_text(json.dumps(receipt))\n"
             "print(json.dumps({'clips': {'clip-A': {'verdict': 'no-faults'}}}))\n"
         )
         claude.chmod(0o700)
@@ -48,8 +49,18 @@ class BlindReview(unittest.TestCase):
         review = self.run_review("review")
         self.assertEqual(review.returncode, 0, review.stderr)
         self.assertEqual(json.loads(review.stdout), {"sample": "no-faults"})
-        self.assertEqual(json.loads(self.receipt.read_text()),
+        self.assertEqual(json.loads(self.receipt.read_text())["env"],
                          {**dict.fromkeys(AUTH_VARS), "CLAUDE_CONFIG_DIR": self.env["CLAUDE_CONFIG_DIR"]})
+
+    def test_review_launches_claude_with_user_settings_only(self):
+        project = self.work / "review/reviewer/.claude"
+        project.mkdir(parents=True)
+        (project / "settings.json").write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "synthetic-value"}}))
+        (project / "settings.local.json").write_text(json.dumps({"apiKeyHelper": "synthetic-value"}))
+        review = self.run_review("review")
+        self.assertEqual(review.returncode, 0, review.stderr)
+        argv = json.loads(self.receipt.read_text())["argv"]
+        self.assertIn(("--setting-sources", "user"), zip(argv, argv[1:]))
 
     def assert_refuses(self, output, path, settings, setting):
         path.parent.mkdir(parents=True)
@@ -76,11 +87,11 @@ class BlindReview(unittest.TestCase):
         self.assert_refuses("review", path, {"env": {"ANTHROPIC_AUTH_TOKEN": "synthetic-value"}},
                             "env.ANTHROPIC_AUTH_TOKEN")
 
-    def test_shared_project_settings_with_a_base_url_are_rejected(self):
-        path = self.work / "review/reviewer/.claude/settings.json"
+    def test_user_settings_with_a_base_url_are_rejected(self):
+        path = Path(self.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
         self.assert_refuses("review", path, {"env": {"ANTHROPIC_BASE_URL": "synthetic-value"}},
                             "env.ANTHROPIC_BASE_URL")
 
-    def test_local_project_settings_with_a_key_helper_are_rejected(self):
-        path = self.work / "review/reviewer/.claude/settings.local.json"
+    def test_user_settings_with_a_key_helper_are_rejected(self):
+        path = Path(self.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
         self.assert_refuses("review", path, {"apiKeyHelper": "synthetic-value"}, "apiKeyHelper")

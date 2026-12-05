@@ -51,26 +51,24 @@ End your reply with one JSON object on its own line, exactly this shape, coverin
 """
 
 
-def check_claude_settings(cwd, env):
+def check_claude_user_settings(cwd, env):
     config_dir = env.get("CLAUDE_CONFIG_DIR")
     user_config = cwd / config_dir if config_dir else Path.home() / ".claude"
-    files = (user_config / "settings.json", cwd / ".claude/settings.json",
-             cwd / ".claude/settings.local.json")
-    for path in files:
-        try:
-            settings = json.loads(path.read_text(encoding="utf-8-sig"))
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError):
-            raise SystemExit(f"Cannot verify Claude settings in {path}. Check that it is readable JSON.") from None
-        if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
-            raise SystemExit(f"Cannot verify Claude settings in {path}. Settings and env must be JSON objects.")
-        blocked = [f"env.{name}" for name in ANTHROPIC_API_ENV if name in settings.get("env", {})]
-        if "apiKeyHelper" in settings:
-            blocked.append("apiKeyHelper")
-        if blocked:
-            names = ", ".join(blocked)
-            raise SystemExit(f"Blind review requires the Claude Code subscription login. Remove {names} from {path}.")
+    path = user_config / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise SystemExit(f"Cannot verify Claude settings in {path}. Check that it is readable JSON.") from None
+    if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+        raise SystemExit(f"Cannot verify Claude settings in {path}. Settings and env must be JSON objects.")
+    blocked = [f"env.{name}" for name in ANTHROPIC_API_ENV if name in settings.get("env", {})]
+    if "apiKeyHelper" in settings:
+        blocked.append("apiKeyHelper")
+    if blocked:
+        names = ", ".join(blocked)
+        raise SystemExit(f"Blind review requires the Claude Code subscription login. Remove {names} from {path}.")
 
 
 def main():
@@ -91,7 +89,7 @@ def main():
     if not args.dry_run:
         for name in ANTHROPIC_API_ENV:
             env.pop(name, None)
-        check_claude_settings(blind.resolve(), env)
+        check_claude_user_settings(blind.resolve(), env)
     blind.mkdir(parents=True, exist_ok=True)
     items = [p.split("=", 1) for p in args.packages]
     rng = random.Random(args.seed if args.seed is not None else stamp)
@@ -118,6 +116,7 @@ def main():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
     proc = subprocess.run(["claude", "-p", prompt, "--model", args.model, "--output-format", "text",
+                           "--setting-sources", "user",
                            "--allowedTools", "Read,Glob,Bash(ffmpeg:*),Bash(ls:*),Bash(mkdir:*)",
                            "--disallowedTools", "Edit,Write,Agent,WebFetch,WebSearch"],
                           cwd=blind, env=env, capture_output=True, text=True, timeout=3600)
