@@ -17,6 +17,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+ANTHROPIC_API_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
 PROMPT = """You are reviewing animations of a small pastel dragon mascot for faults. You did not make them, and your job is to
 find what is wrong, not to approve them. Assume every clip has faults until the evidence shows otherwise. Some clips
@@ -50,6 +51,28 @@ End your reply with one JSON object on its own line, exactly this shape, coverin
 """
 
 
+def check_claude_settings(cwd, env):
+    config_dir = env.get("CLAUDE_CONFIG_DIR")
+    user_config = cwd / config_dir if config_dir else Path.home() / ".claude"
+    files = (user_config / "settings.json", cwd / ".claude/settings.json",
+             cwd / ".claude/settings.local.json")
+    for path in files:
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            raise SystemExit(f"Cannot verify Claude settings in {path}. Check that it is readable JSON.") from None
+        if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+            raise SystemExit(f"Cannot verify Claude settings in {path}. Settings and env must be JSON objects.")
+        blocked = [f"env.{name}" for name in ANTHROPIC_API_ENV if name in settings.get("env", {})]
+        if "apiKeyHelper" in settings:
+            blocked.append("apiKeyHelper")
+        if blocked:
+            names = ", ".join(blocked)
+            raise SystemExit(f"Blind review requires the Claude Code subscription login. Remove {names} from {path}.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("packages", nargs="+", help="LABEL=GATE_OUT_DIR, each holding review/")
@@ -64,6 +87,11 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else ROOT / ".tmp/verify/blind" / stamp
     blind = out / "reviewer"
+    env = os.environ.copy()
+    if not args.dry_run:
+        for name in ANTHROPIC_API_ENV:
+            env.pop(name, None)
+        check_claude_settings(blind.resolve(), env)
     blind.mkdir(parents=True, exist_ok=True)
     items = [p.split("=", 1) for p in args.packages]
     rng = random.Random(args.seed if args.seed is not None else stamp)
@@ -89,9 +117,6 @@ def main():
     if scratch.exists():
         shutil.rmtree(scratch)
     scratch.mkdir(parents=True)
-    env = os.environ.copy()
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
-        env.pop(name, None)
     proc = subprocess.run(["claude", "-p", prompt, "--model", args.model, "--output-format", "text",
                            "--allowedTools", "Read,Glob,Bash(ffmpeg:*),Bash(ls:*),Bash(mkdir:*)",
                            "--disallowedTools", "Edit,Write,Agent,WebFetch,WebSearch"],
