@@ -4,7 +4,7 @@
     "feature": "verification/features/background-work.md",
     "implemented": true,
     "status": "candidate native gate; validate current evidence",
-    "prerequisites": "Prepared pinned Orca 1.4.268 under this checkout .tmp; Node, Python, Git, built workspace packages, generated Nix modules, native SQLite dependencies; scripted provider and audio adapters explicitly excluded"
+    "prerequisites": "Prepared pinned Orca 1.4.268 or 1.4.281 under this checkout .tmp; Node, Python, Git, built workspace packages, generated Nix modules and native SQLite dependencies. Provider and audio use scripted adapters."
   },
   "home-direct": {
     "tier": "H",

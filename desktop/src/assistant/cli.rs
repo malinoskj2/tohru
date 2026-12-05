@@ -24,6 +24,13 @@ pub enum VoiceChat {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum QuickVoiceMode {
+    Standalone,
+    Desktop,
+    Cli,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Offline {
     Error,
     Local,
@@ -88,6 +95,8 @@ pub struct ChatArgs {
     pub new_chat: bool,
     #[arg(long)]
     pub voice: bool,
+    #[arg(long, hide = true, value_enum, default_value_t = QuickVoiceMode::Standalone)]
+    pub quick_voice_mode: QuickVoiceMode,
     #[arg(long)]
     pub draft: bool,
     /// Read the prompt as one JSON line, then admit nothing until a 'settled' line.
@@ -120,7 +129,7 @@ pub struct ChatArgs {
     pub effort: String,
     #[arg(long, value_enum, default_value_t = Switch::On)]
     pub memory: Switch,
-    /// Set by quick voice when it hands a question to Home, whose reply it then follows.
+    /// Set by quick voice when it hands off a question, whose reply it then follows.
     #[arg(skip)]
     pub quick_handoff_notice: String,
     /// The pending settle signal of an `--await-settle` turn.
@@ -131,6 +140,8 @@ pub struct ChatArgs {
 /// Reads the owner's words as `{"text": ...}` on stdin.
 #[derive(Args, Clone, Debug)]
 pub struct AckArgs {
+    #[arg(long, hide = true, value_enum, default_value_t = QuickVoiceMode::Standalone)]
+    pub quick_voice_mode: QuickVoiceMode,
     #[arg(long, value_enum, default_value_t = Switch::On)]
     pub persona: Switch,
     #[arg(long = "persona-file", default_value = "")]
@@ -258,6 +269,25 @@ pub enum Command {
         conversation: String,
         #[arg(long)]
         request: String,
+    },
+    /// Time 200 complete voice-state builds against the local Orca stores.
+    QuickStateBenchmark {
+        #[arg(long, default_value = "Tohru")]
+        bot: String,
+    },
+    /// Refresh the desktop Quick Voice worker cache.
+    #[command(hide = true)]
+    QuickProgressRefresh {
+        #[arg(long)]
+        bot: String,
+    },
+    /// Replay one voice transcript from stdin without admitting a turn or running a handoff.
+    #[command(hide = true)]
+    QuickStateReplay {
+        #[arg(long)]
+        show_text: bool,
+        #[command(flatten)]
+        args: Box<ChatArgs>,
     },
     NeedsYou {
         #[command(subcommand)]

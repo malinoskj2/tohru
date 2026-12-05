@@ -3,7 +3,7 @@
 ## Sub-features
 
 `native-authority` (N) is the first supported journey. Prerequisites: pinned
-Orca 1.4.268 with all reviewed integration patches, offline dependencies, generated
+Orca 1.4.268 or 1.4.281 with the reviewed integration patches, offline dependencies, generated
 Nix modules and built packages. `job-conversation` and `task-floor` are unverified
 H journeys. Shared job state survives cancellation of speech; accepted is not ready.
 
@@ -22,8 +22,8 @@ submitting work to the owner's actual Home. See integrations/orca/README.md for
 manual preparation. For an already available Nix source/dependency store:
 
 ```sh
-nix derivation show /nix/store/SELECTED-orca-ade-1.4.268 > .tmp/orca-derivation.json
-python3 tools/verify/prepare-native.py --derivation-json .tmp/orca-derivation.json --output .tmp/native --pnpm /nix/store/SELECTED-pnpm/bin/pnpm --zstd /nix/store/SELECTED-zstd/bin/zstd
+nix derivation show /nix/store/SELECTED-orca-ade-1.4.281 > .tmp/orca-derivation.json
+python3 tools/verify/prepare-native.py --derivation-json .tmp/orca-derivation.json --output .tmp/native --pnpm /nix/store/SELECTED-pnpm/bin/pnpm --zstd /nix/store/SELECTED-zstd/bin/zstd --handoff-overlay
 python3 tools/verify/verify.py doctor --scenario native-authority --target sandbox --orca-source .tmp/native/source --json
 python3 tools/verify/verify.py run native-authority --target sandbox --orca-source .tmp/native/source
 ```
@@ -39,7 +39,7 @@ a fresh output path; no shared store is modified. Preparation alone is no pass.
 
 The native suite drives actual CLI argument/envelope handling, background RPC,
 native SQLite history, queued aliases and child IPC. With the quick-voice and automatic
-steering patches applied, expect fifteen passing test
+steering and handoff patches applied, expect sixteen passing test
 files and both typechecks, not merely exit0 from an accepted CLI. Its native
 test action/log receipts and immutable collection supply the observable result.
 

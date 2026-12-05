@@ -93,8 +93,6 @@ pub fn confirmed() {
 /// Asks the native locker, with a fresh challenge, whether it still holds the current lock cycle.
 ///
 /// Stale sockets or files, and a systemd unit still marked active after a crash, cannot pass.
-/// The runtime directory trusts processes with write access under the desktop UID.
-/// This check grants no compositor unlock authority.
 #[must_use]
 pub fn lock_held() -> bool {
     let Ok(directory) = paths::session_directory() else {

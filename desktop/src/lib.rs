@@ -18,3 +18,4 @@ pub mod units;
 pub mod voice_status;
 pub mod wallpaper;
 pub mod wayland;
+pub mod youtube;

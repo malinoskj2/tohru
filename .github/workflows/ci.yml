@@ -15,6 +15,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.90.0"
+  TOHRU_ANTHROPIC_TEST_BASE: "off"
 
 jobs:
   checks:

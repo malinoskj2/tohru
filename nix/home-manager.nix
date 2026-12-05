@@ -88,10 +88,10 @@ let
       ConditionEnvironment = "WAYLAND_DISPLAY";
     };
     Service = {
-      ExecStart = "${lib.optionalString (spec.ignore_exec_status or false) "-"}${cfg.package}/bin/${spec.program}";
+      ExecStart = "${cfg.package}/bin/${spec.program}";
       Environment = [ "TOHRU_MANAGED_CONFIG=${managed}" ];
       Type = spec.type or "simple";
-      Restart = if spec.restart or true then "on-failure" else "no";
+      Restart = "on-failure";
       RestartSec = 2;
       KillMode = spec.kill_mode or "control-group";
       StandardOutput = "journal";
@@ -99,8 +99,7 @@ let
     } // lib.optionalAttrs ((spec.type or "") == "notify") {
       NotifyAccess = "all";
       TimeoutStartSec = spec.timeout;
-    } // lib.optionalAttrs (spec ? exit_type) {
-      ExitType = spec.exit_type;
+      RestartPreventExitStatus = spec.restart_prevent_exit_status;
     };
   } // lib.optionalAttrs (spec.install or true) {
     Install.WantedBy = [ cfg.systemd.target ];
@@ -381,7 +380,7 @@ in {
           cache = lib.mkOption {
             type = lib.types.nullOr lib.types.bool;
             default = null;
-            description = "Whether the quick voice responder caches its rarely changing records for five minutes, written to `assistant.quick_voice_cache`. It pays off only for questions in quick succession; `null` leaves it to the user's config (off).";
+            description = "Whether the provider can cache the quick voice system prompt for five minutes, written to `assistant.quick_voice_cache`. The state snapshot is read for each turn. `null` leaves it to the user's config (off).";
           };
           transport = lib.mkOption {
             type = lib.types.nullOr (lib.types.enum [ "api" "cli" ]);

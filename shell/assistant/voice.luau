@@ -205,11 +205,16 @@ return function(assistant, puppet, flight, service_executable)
         local job = {token = token}
         ack_jobs[token] = job
         local args = {"ack"}
+        if assistant.quick_voice_mode then
+            args[#args + 1] = "--quick-voice-mode"
+            args[#args + 1] = assistant.quick_voice_mode()
+        end
         for _, arg in ipairs(persona) do args[#args + 1] = arg end
         job.id = spawn("tohru-assistant", args, function(raw)
-            if job.retired then return end
             local ok, event = pcall(json.decode, raw)
-            if not ok or type(event) ~= "table" or event.event ~= "ack" then return end
+            if not ok or type(event) ~= "table" then return end
+            if assistant.anthropic_event and assistant.anthropic_event(event) then return end
+            if job.retired or event.event ~= "ack" then return end
             job.when = event.when == "now" and "now" or (event.when == "late" and "late" or "none")
             job.text = tostring(event.text or "")
             if job.when ~= "none" and job.text ~= "" and ack_jobs[token] == job then send({cmd = "prepare", texts = {job.text}}) end
@@ -336,17 +341,20 @@ return function(assistant, puppet, flight, service_executable)
         capture_id = opts.capture_id
         send({cmd = "diagnostic", stage = "assistant_request", turn_id = capture_id, generation = turn_generation})
         puppet.thinking()
-        local asked = assistant.ask(prompt, conversation, opts)
-        if asked then schedule_ack(opts.ack, turn_generation) end
-        if not asked then
-            if assistant.streaming and assistant.streaming() then
-                queued = {text = prompt, opts = opts}
+        local mine = turn_generation
+        local asked, reason = assistant.ask(prompt, conversation, opts, function() return mine == turn_generation end)
+        if asked then
+            schedule_ack(opts.ack, mine)
+        elseif reason == "busy" then
+            queued = {text = prompt, opts = opts}
+        else
+            task_speech.interrupt()
+            if reason == "empty" then
+                puppet.calm()
             else
-                task_speech.interrupt()
-                local unavailable = fact.ai_can_signin == false
                 send({cmd = "say", conversation = conversation,
-                    text = unavailable and "I can't reach Orca at the moment."
-                        or "I can't think straight yet. Could you sign me in from the chat popup?"})
+                    text = reason == "signin" and "I can't think straight yet. Could you sign me in from the chat popup?"
+                        or "Sorry, that went wrong on my end."})
             end
         end
     end

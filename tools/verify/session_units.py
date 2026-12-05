@@ -17,18 +17,14 @@ def generated_units_valid(files, prefix):
         return False
     for name, program in expected.items():
         text = files[name]['text']
-        exec_prefix = '-' if name == 'tohru-lock.service' else ''
         if not all(line in text.splitlines() for line in (
                 '[Unit]', '[Service]', 'PartOf=graphical-session.target',
                 'After=graphical-session.target', 'ConditionEnvironment=WAYLAND_DISPLAY',
-                f'ExecStart={exec_prefix}"{prefix / program}"')):
+                f'ExecStart="{prefix / program}"')):
             return False
     return ('KillMode=process' in files['tohru-launcher.service']['text'].splitlines()
             and 'Type=notify' in files['tohru-lock.service']['text'].splitlines()
             and 'NotifyAccess=all' in files['tohru-lock.service']['text'].splitlines()
-            and 'Restart=no' in files['tohru-lock.service']['text'].splitlines()
-            and 'ExitType=cgroup' in files['tohru-lock.service']['text'].splitlines()
-            and 'KillMode=control-group' in files['tohru-lock.service']['text'].splitlines()
             and 'WantedBy=' not in files['tohru-lock.service']['text']
             and all('WantedBy=graphical-session.target' in files[name]['text'].splitlines()
                     for name in ('tohru-bar.service', 'tohru-session.service')))

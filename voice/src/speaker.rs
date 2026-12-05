@@ -1,5 +1,5 @@
 use crate::{
-    policy::{self, SpeechBuffer, TranscriptStage},
+    policy::{self, SpeechBuffer, SpeechTone, TranscriptStage},
     process::OwnedChild,
     profile::{HighError, HighVoice, Profiles},
     protocol::{diagnostic, emit, log},
@@ -32,6 +32,12 @@ struct Job {
     buffer: Mutex<SpeechBuffer>,
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum ClipProfile {
+    Low,
+    High(u64, SpeechTone),
+}
+
 #[derive(Default)]
 struct State {
     generation: u64,
@@ -50,7 +56,7 @@ struct State {
     preload: bool,
     warning: String,
     cacheable: Vec<String>,
-    clips: HashMap<(String, String), Clip>,
+    clips: HashMap<(ClipProfile, String), Clip>,
     warm: VecDeque<String>,
 }
 
@@ -334,19 +340,19 @@ impl Control {
         self.state.1.notify_all();
     }
 
-    fn cached(&self, profile: &str, text: &str) -> Option<Clip> {
+    fn cached(&self, profile: ClipProfile, text: &str) -> Option<Clip> {
         lock(&self.state.0)
             .clips
-            .get(&(profile.to_owned(), text.trim().to_owned()))
+            .get(&(profile, text.trim().to_owned()))
             .cloned()
     }
 
-    fn keep(&self, profile: &str, text: &str, clip: &Clip) {
+    fn keep(&self, profile: ClipProfile, text: &str, clip: &Clip) {
         let mut state = lock(&self.state.0);
         if state.cacheable.iter().any(|t| t == text.trim()) {
             state
                 .clips
-                .insert((profile.to_owned(), text.trim().to_owned()), clip.clone());
+                .insert((profile, text.trim().to_owned()), clip.clone());
         }
     }
 
@@ -363,15 +369,16 @@ impl Control {
             text
         };
         let high = self.profiles.high();
+        let tone = SpeechTone::from_opening(&text);
         let profile = high
             .as_ref()
-            .map_or_else(|| "low".to_owned(), |(id, _)| format!("high-{id}"));
-        if self.cached(&profile, &text).is_some() {
+            .map_or(ClipProfile::Low, |(id, _)| ClipProfile::High(*id, tone));
+        if self.cached(profile, &text).is_some() {
             return true;
         }
         let interrupted = || lock(&self.state.0).pending.is_some();
         let clip = match &high {
-            Some((_, voice)) => match voice.speak(&text, &interrupted) {
+            Some((_, voice)) => match voice.speak(&text, tone, &interrupted) {
                 Ok(Some((samples, rate))) => {
                     let phonemes = synthesis::espeak_phonemes(&text, "en-us+f3", 175, 50);
                     let timeline = synthesis::timeline(&samples, rate, &phonemes);
@@ -391,7 +398,7 @@ impl Control {
         match clip {
             Some(mut clip) => {
                 clip.trim();
-                self.keep(&profile, &text, &clip);
+                self.keep(profile, &text, &clip);
                 diagnostic(
                     "clip_prepared",
                     json!({"profile":if high.is_some(){"high"}else{"low"}}),
@@ -767,6 +774,7 @@ impl Control {
         job: &Job,
         voices: &mut Voices<'_>,
         text: &str,
+        tone: SpeechTone,
         pieces: Option<&Pieces>,
     ) -> Result<Option<(Clip, bool, String)>, ()> {
         let Some((id, high)) = voices.high.clone() else {
@@ -802,7 +810,7 @@ impl Control {
                 *sent = true;
             };
             let mut rate_seen = 0;
-            let result = high.speak_streaming(text, &|| self.stale(job.id), &mut |chunk, rate| {
+            let mut on_audio = |chunk: &[f32], rate| {
                 if pieces.is_none() {
                     return;
                 }
@@ -816,7 +824,8 @@ impl Control {
                     diagnostic("high_stream_start", json!({"generation":job.generation}));
                 }
                 send(std::mem::take(&mut held), rate, false, &known, &mut sent);
-            });
+            };
+            let result = high.speak_streaming(text, tone, &|| self.stale(job.id), &mut on_audio);
             let phonemes = match phonemes.take() {
                 Some(handle) => handle.join().unwrap_or_default(),
                 None => known.clone(),
@@ -884,15 +893,11 @@ impl Control {
             low: engine,
             high: job.profile.high(&self.profiles, &|| self.stale(job.id)),
         };
-        let profile_key = |voices: &Voices<'_>| {
-            voices
-                .high
-                .as_ref()
-                .map_or_else(|| "low".to_owned(), |(id, _)| format!("high-{id}"))
-        };
         let mut reported: Option<(&str, String)> = None;
         let mut index = 0;
+        let mut tone = None;
         while let Some(part) = self.next_part(job) {
+            let tone = *tone.get_or_insert_with(|| SpeechTone::from_opening(&part));
             for text in policy::chunks(&part) {
                 while waiting.load(Ordering::Acquire) > 0 {
                     if self.stale(job.id) {
@@ -912,17 +917,20 @@ impl Control {
                     state.infer = Some(options.clone());
                 }
                 diagnostic("synthesis_start", json!({"generation":job.generation}));
-                let key = profile_key(&voices);
+                let key = voices
+                    .high
+                    .as_ref()
+                    .map_or(ClipProfile::Low, |(id, _)| ClipProfile::High(*id, tone));
                 let mut streamed = false;
                 index += 1;
-                let (clip, profile, engine) = if let Some(clip) = self.cached(&key, &text) {
+                let (clip, profile, engine) = if let Some(clip) = self.cached(key, &text) {
                     match &voices.high {
                         Some((_, high)) => (clip, "high", high.engine().to_owned()),
                         None => (clip, "low", voices.low.name().to_owned()),
                     }
                 } else {
                     waiting.fetch_add(1, Ordering::AcqRel);
-                    let high = self.high_clip(job, &mut voices, &text, Some(sender));
+                    let high = self.high_clip(job, &mut voices, &text, tone, Some(sender));
                     if !matches!(high, Ok(Some((_, true, _)))) {
                         waiting.fetch_sub(1, Ordering::AcqRel);
                     }
@@ -941,11 +949,11 @@ impl Control {
                     record_clip(&clip, job, index, profile, &engine);
                     clip.trim();
                     let kept = if profile == "high" {
-                        key.clone()
+                        key
                     } else {
-                        "low".to_owned()
+                        ClipProfile::Low
                     };
-                    self.keep(&kept, &text, &clip);
+                    self.keep(kept, &text, &clip);
                     (clip, profile, engine)
                 };
                 lock(&self.state.0).infer = None;
@@ -1328,6 +1336,7 @@ mod tests {
         fn speak(
             &self,
             _: &str,
+            _: SpeechTone,
             stale: &dyn Fn() -> bool,
         ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
             if stale() {
@@ -1368,14 +1377,14 @@ mod tests {
             high: speaker.profiles.high(),
         };
         let (clip, streamed, engine) = speaker
-            .high_clip(&job, &mut voices, "Hi.", None)
+            .high_clip(&job, &mut voices, "Hi.", SpeechTone::Neutral, None)
             .unwrap()
             .unwrap();
         assert_eq!((clip.rate, clip.samples.len(), streamed), (24000, 2400, false));
         assert_eq!(engine, "qwen3-tts voice-tomoko (kuroki_tomoko)");
         let (sender, receiver) = std::sync::mpsc::sync_channel(8);
         let (_, streamed, _) = speaker
-            .high_clip(&job, &mut voices, "Hi.", Some(&sender))
+            .high_clip(&job, &mut voices, "Hi.", SpeechTone::Neutral, Some(&sender))
             .unwrap()
             .unwrap();
         let piece = receiver.try_recv().unwrap().unwrap();
@@ -1383,7 +1392,7 @@ mod tests {
         assert!(receiver.try_recv().is_err(), "a short sentence goes as one piece");
         assert!(
             speaker
-                .high_clip(&job, &mut voices, "Odd.", None)
+                .high_clip(&job, &mut voices, "Odd.", SpeechTone::Neutral, None)
                 .unwrap()
                 .is_none(),
             "one sentence the worker cannot say goes to low"
@@ -1391,7 +1400,7 @@ mod tests {
         assert!(voices.high.is_some());
         assert!(
             speaker
-                .high_clip(&job, &mut voices, "One.", None)
+                .high_clip(&job, &mut voices, "One.", SpeechTone::Neutral, None)
                 .unwrap()
                 .is_none()
         );
@@ -1401,7 +1410,7 @@ mod tests {
         );
         assert!(
             speaker
-                .high_clip(&job, &mut voices, "Two.", None)
+                .high_clip(&job, &mut voices, "Two.", SpeechTone::Neutral, None)
                 .unwrap()
                 .is_none()
         );
@@ -1416,7 +1425,9 @@ mod tests {
             high: speaker.profiles.high(),
         };
         assert!(
-            speaker.high_clip(&job, &mut voices, "Hush.", None).is_err(),
+            speaker
+                .high_clip(&job, &mut voices, "Hush.", SpeechTone::Neutral, None)
+                .is_err(),
             "a hushed answer stops instead of falling back"
         );
     }

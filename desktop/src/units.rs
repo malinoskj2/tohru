@@ -31,18 +31,14 @@ pub struct ServiceSpec {
     pub description: String,
     #[serde(rename = "type")]
     pub kind: Option<String>,
-    pub exit_type: Option<String>,
-    #[serde(default)]
-    pub ignore_exec_status: bool,
     pub kill_mode: Option<String>,
     pub timeout: Option<u64>,
-    #[serde(default = "enabled")]
-    pub restart: bool,
-    #[serde(default = "enabled")]
+    pub restart_prevent_exit_status: Option<u64>,
+    #[serde(default = "install_default")]
     pub install: bool,
 }
 
-fn enabled() -> bool {
+fn install_default() -> bool {
     true
 }
 
@@ -138,12 +134,10 @@ pub fn unit_text(
         exec.push(quote(argument, true)?);
     }
     let kind = spec.kind.as_deref().unwrap_or("simple");
-    let restart = if spec.restart { "on-failure" } else { "no" };
-    let exec_prefix = if spec.ignore_exec_status { "-" } else { "" };
     let mut text = String::new();
     let _ = write!(
         text,
-        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n\n[Service]\nType={kind}\nExecStart={exec_prefix}{}\nRestart={restart}\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
+        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n\n[Service]\nType={kind}\nExecStart={}\nRestart=on-failure\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
         spec.description,
         exec.join(" "),
         spec.kill_mode.as_deref().unwrap_or("control-group"),
@@ -155,8 +149,11 @@ pub fn unit_text(
             spec.timeout.unwrap_or_default()
         );
     }
-    if let Some(exit_type) = &spec.exit_type {
-        let _ = writeln!(text, "ExitType={exit_type}");
+    if let Some(status) = spec
+        .restart_prevent_exit_status
+        .filter(|status| *status != 0)
+    {
+        let _ = writeln!(text, "RestartPreventExitStatus={status}");
     }
     if let Some(managed) = managed.filter(|path| !path.is_empty()) {
         let _ = writeln!(
@@ -262,9 +259,7 @@ mod tests {
             lock.contains("Type=notify\n")
                 && lock.contains("NotifyAccess=all\nTimeoutStartSec=30\n")
         );
-        assert!(lock.contains("Restart=no\n") && !lock.contains("WantedBy="));
-        assert!(lock.contains("ExitType=cgroup\n") && lock.contains("KillMode=control-group\n"));
-        assert!(lock.contains("ExecStart=-\""));
+        assert!(lock.contains("RestartPreventExitStatus=3\n") && !lock.contains("WantedBy="));
         let launcher = unit_text(
             specs.get("launcher").unwrap(),
             Path::new("/opt/Tohru % 1/bin"),
@@ -314,11 +309,9 @@ mod tests {
             program: "tohru-wallpaper serve".into(),
             description: "Tohru wallpaper owner".into(),
             kind: None,
-            exit_type: None,
-            ignore_exec_status: false,
             kill_mode: None,
             timeout: None,
-            restart: true,
+            restart_prevent_exit_status: None,
             install: true,
         };
         let text = unit_text(

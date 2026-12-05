@@ -8,14 +8,20 @@ Run its boundary tests with `cargo test --manifest-path desktop/Cargo.toml voice
 
 The responsive Home stack adds `desktop-voice-quick.patch` after
 `desktop-voice-completion-observability.patch`, then the Nix package's
-`desktop-bot-auto-steer.patch`. The quick patch adds the local owner-only
+`desktop-bot-auto-steer.patch`. Apply `desktop-voice-handoff.patch` after
+automatic steering. The quick patch adds the local owner-only
 `bot voice-side` recording protocol.
 Its base hashes and patch digest are in `quick-voice-provenance.json`.
 Apply it to a private source tree with
 `python3 integrations/orca/apply-owner-admission.py --stage quick --source .tmp/current-orca-source`.
 Apply the automatic steering patch from the matching Nix package afterward.
-The shared verify runner and `verify-owner-admission.py` require both patches
-and run fourteen test files plus the node and CLI typechecks.
+Apply the handoff patch with
+`python3 integrations/orca/apply-owner-admission.py --stage handoff --source .tmp/current-orca-source`.
+When preparing a pinned derivation without this patch, pass `--handoff-overlay`
+to `tools/verify/prepare-native.py` to apply it from this checkout.
+The shared verify runner and `verify-owner-admission.py` run sixteen test files
+plus the node and CLI typechecks. The handoff patch supports the pinned Orca
+1.4.268 and 1.4.281 source stacks recorded in its provenance.
 The native fixtures cover the journal, caller gates, owner request correlation,
 and automatic steering; they do not prove live Home or audible playback.
 See [quick voice](../../docs/configuration.md#quick-voice)

@@ -87,19 +87,29 @@ fn held_checks_only_the_current_sessions_live_locker() {
     let running = tempfile::tempdir().unwrap();
     let other = tempfile::tempdir().unwrap();
     let locker = locker(running.path(), true);
-    assert_eq!(
-        run(other.path(), "held"),
-        (Some(1), String::new(), String::new())
-    );
-    assert_eq!(
-        run(running.path(), "held"),
-        (Some(0), String::new(), String::new())
-    );
+    let running_check = |runtime: &Path| {
+        Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../bin/tohru-lock"))
+            .arg("--running")
+            .env("TOHRU_DESKTOP_TARGET", Path::new(ACTION).parent().unwrap())
+            .env("XDG_RUNTIME_DIR", runtime)
+            .env("WAYLAND_DISPLAY", "wayland-test")
+            .env("XDG_SESSION_ID", "")
+            .output()
+            .unwrap()
+    };
+    let isolated = running_check(other.path());
+    let held = running_check(running.path());
     locker.join().unwrap();
+    let gone = running_check(running.path());
     assert_eq!(
-        run(running.path(), "held"),
-        (Some(1), String::new(), String::new())
+        [
+            isolated.status.code(),
+            held.status.code(),
+            gone.status.code()
+        ],
+        [Some(1), Some(0), Some(1)]
     );
+    assert!(isolated.stderr.is_empty() && held.stderr.is_empty() && gone.stderr.is_empty());
 }
 
 #[test]

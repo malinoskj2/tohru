@@ -39,10 +39,8 @@
     "description": "Tohru session locker",
     "type": "notify",
     "timeout": 30,
-    "exit_type": "cgroup",
-    "ignore_exec_status": true,
     "install": false,
-    "restart": false
+    "restart_prevent_exit_status": 3
   },
   "shortcuts": {
     "program": "tohru-shortcuts",

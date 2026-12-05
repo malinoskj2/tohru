@@ -5,12 +5,12 @@ pub mod chat;
 pub mod claude_api;
 pub mod cli;
 pub mod home;
-pub mod ledger;
 pub mod memory;
 pub mod models;
 pub mod needs_you;
 pub mod orca;
 pub mod quick;
+pub mod quick_state;
 pub mod store;
 pub mod stream;
 pub mod transfer;
@@ -248,17 +248,17 @@ pub fn emit(value: Value) {
 
 /// Bounded local diagnostics. No prompt, answer, command or authority is stored.
 pub fn home_metric(event: &str, fields: &[(&str, Value)]) {
-    let _ = write_metric(event, fields);
+    let _ = write_metric("home-metrics.jsonl", event, fields);
 }
 
-fn write_metric(event: &str, fields: &[(&str, Value)]) -> std::io::Result<()> {
-    let path = private_dir(&scratch_dir())?.join("home-metrics.jsonl");
+fn write_metric(file: &str, event: &str, fields: &[(&str, Value)]) -> std::io::Result<()> {
+    let path = private_dir(&scratch_dir())?.join(file);
     let file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .mode(0o600)
         .open(&path)?;
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     if file.metadata()?.len() > 1024 * 1024 {
         file.set_len(0)?;
     }

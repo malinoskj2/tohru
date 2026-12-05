@@ -156,7 +156,7 @@ part AssistantPopup {
             box { from: ai_ox + 10.5, ai_field_y + 0.5; size: ai_w - 21, 31; corner: 9.5; stroke: 1; color: ink_white; opacity: 16% - 4% * pk }
             input ai_prompt { at: ai_ox + 22, ai_field_y + 8; width: ai_w - 64; size: 13; family: "SF Pro Text"; color: ink_white; label: "Message" }
             text ai_placeholder { at: ai_ox + 22, ai_field_y + 16; anchor: left center; width: ai_w - 64; lines: 1; size: 13; family: "SF Pro Text"; color: ink_white; opacity: 42%; show: not ai_typed }
-            zone box ai_send_hit { from: ai_right - 35, ai_field_y + 5; size: 22, 22; corner: 11; cursor: pointer; active: ai_live_here or (ai_typed and ai_signed_in); label: if(ai_live_here, "Stop", "Send") }
+            zone box ai_send_hit { from: ai_right - 35, ai_field_y + 5; size: 22, 22; corner: 11; cursor: pointer; active: ai_live_here or (ai_typed and (ai_signed_in or not ai_can_signin)); label: if(ai_live_here, "Stop", "Send") }
             ellipse { at: ai_right - 24, ai_field_y + 16; radius: 11; color: if(ai_typed and not ai_live_here, ai_colour, ink_white); opacity: if(ai_live_here, 16%, if(ai_typed, 100%, 10%)) + ai_send_hit.hover * 6% }
             image ai_send_icon { at: ai_right - 30, ai_field_y + 10; size: 12, 12; tint: if(ai_typed, #1b1622, ink_white); opacity: if(ai_typed, 100%, 55%); show: not ai_live_here }
             box { from: ai_right - 28, ai_field_y + 12; size: 8, 8; corner: 2; color: ink_white; opacity: 85%; show: ai_live_here }

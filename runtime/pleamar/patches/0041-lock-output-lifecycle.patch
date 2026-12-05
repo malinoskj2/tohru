@@ -1,31 +1,3 @@
-diff --git a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs
-+++ b/src/lib.rs
-@@ -672,6 +672,10 @@
-     }
-     #[cfg(feature = "luau")]
-     logic_luau::stop_children();
-+    #[cfg(unix)]
-+    if let Some(status) = tohru_lock::signal_exit_code() {
-+        std::process::exit(status);
-+    }
-     std::process::exit(tohru_lock::exit_code(0))
- }
-
-@@ -685,10 +689,11 @@
-     static PIPE: AtomicI32 = AtomicI32::new(-1);
-     static HEARD: AtomicBool = AtomicBool::new(false);
-     // Only what a signal handler may do: a byte into a pipe, or leave.
--    extern "C" fn heard(_: libc::c_int) {
-+    extern "C" fn heard(signal: libc::c_int) {
-+        tohru_lock::record_termination(signal);
-         if HEARD.swap(true, Ordering::SeqCst) {
-             // SAFETY: _exit is async-signal-safe.
--            unsafe { libc::_exit(1) }
-+            unsafe { libc::_exit(128 + signal) }
-         }
-         let fd = PIPE.load(Ordering::SeqCst);
-         let byte = 1u8;
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
@@ -115,19 +87,7 @@ diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
 diff --git a/src/render.rs b/src/render.rs
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1139,6 +1139,11 @@
-                 }
-                 ToRender::SheetGone(id) => {
-                     sheets.retain(|l| l.id != id);
-+                    in_flight.retain(|f| f.0 != id);
-+                    if frame_requested == Some(id) {
-+                        frame_requested = None;
-+                        missed_notices = 0;
-+                    }
-                     crate::platform::sheet_released(id);
-                     println!("render · surface {id} gone; {} left", sheets.len());
-                     if let Some(i) = scene.facts.iter().position(|h| h.0 == "screens.count") {
-@@ -1270,9 +1275,13 @@
+@@ -1270,9 +1270,13 @@
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }

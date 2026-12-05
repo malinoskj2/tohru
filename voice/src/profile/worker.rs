@@ -4,7 +4,7 @@ use super::{
     spawn,
     wire::{self, WireError},
 };
-use crate::protocol::log;
+use crate::{policy::SpeechTone, protocol::log};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader},
@@ -53,6 +53,7 @@ pub trait HighVoice: Send + Sync {
     fn speak(
         &self,
         text: &str,
+        tone: SpeechTone,
         stale: &dyn Fn() -> bool,
     ) -> Result<Option<(Vec<f32>, u32)>, HighError>;
 
@@ -60,10 +61,11 @@ pub trait HighVoice: Send + Sync {
     fn speak_streaming(
         &self,
         text: &str,
+        tone: SpeechTone,
         stale: &dyn Fn() -> bool,
         on_audio: &mut dyn FnMut(&[f32], u32),
     ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
-        let spoken = self.speak(text, stale)?;
+        let spoken = self.speak(text, tone, stale)?;
         if let Some((audio, rate)) = &spoken {
             on_audio(audio, *rate);
         }
@@ -152,14 +154,16 @@ impl HighVoice for Client {
     fn speak(
         &self,
         text: &str,
+        tone: SpeechTone,
         stale: &dyn Fn() -> bool,
     ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
-        self.speak_streaming(text, stale, &mut |_, _| {})
+        self.speak_streaming(text, tone, stale, &mut |_, _| {})
     }
 
     fn speak_streaming(
         &self,
         text: &str,
+        tone: SpeechTone,
         stale: &dyn Fn() -> bool,
         on_audio: &mut dyn FnMut(&[f32], u32),
     ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
@@ -170,8 +174,12 @@ impl HighVoice for Client {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let text: String = text.chars().take(2000).collect();
-        wire::write_frame(&mut *stream, json!({"op":"tts","id":id,"text":text}), &[])
-            .map_err(|e| self.broken(e))?;
+        wire::write_frame(
+            &mut *stream,
+            json!({"op":"tts","id":id,"text":text,"instruct":tone.instruction()}),
+            &[],
+        )
+        .map_err(|e| self.broken(e))?;
         let deadline = Instant::now() + SPEAK_TIMEOUT;
         let (mut audio, mut rate, mut cancelled) = (Vec::new(), 0, false);
         loop {
@@ -531,7 +539,7 @@ mod tests {
 
     const FAKE_TORCH: &str = "class _Cuda:\n    @staticmethod\n    def is_available():\n        import os\n        return os.environ.get('FAKE_CUDA') != 'none'\n    @staticmethod\n    def empty_cache():\n        pass\ncuda = _Cuda()\nbfloat16 = float16 = float32 = object()\n";
     const FAKE_NUMPY: &str = "import array\nclass _A:\n    def __init__(self, data):\n        self.data = data if isinstance(data, array.array) else array.array('f', data)\n    def reshape(self, *_):\n        return self\n    def tobytes(self):\n        return self.data.tobytes()\ndef asarray(data, dtype=None):\n    return data if isinstance(data, _A) else _A(data)\ndef frombuffer(body, dtype=None):\n    return array.array('f', body)\n";
-    const FAKE_QWEN: &str = "import time\nclass FasterQwen3TTS:\n    @classmethod\n    def from_pretrained(cls, path, **kw):\n        return cls()\n    def warmup(self, **kw):\n        pass\n    def generate_custom_voice_streaming(self, text, speaker, **kw):\n        if text == 'bad':\n            raise ValueError('unspeakable')\n        for _ in range(200 if text == 'long' else 3):\n            time.sleep(0.01)\n            yield [0.25] * 80, 24000, None\n";
+    const FAKE_QWEN: &str = "import time\nclass FasterQwen3TTS:\n    @classmethod\n    def from_pretrained(cls, path, **kw):\n        return cls()\n    def warmup(self, **kw):\n        pass\n    def generate_custom_voice_streaming(self, text, speaker, **kw):\n        if text == 'bad':\n            raise ValueError('unspeakable')\n        if text == 'Hello.':\n            assert 'instruct' not in kw\n        styled = text == 'Hi there.' and kw.get('instruct') == 'Speak with gentle warmth.'\n        for _ in range(200 if text == 'long' else 3):\n            time.sleep(0.01)\n            yield [0.5 if styled else 0.25] * 80, 24000, None\n";
     const FAKE_WHISPER: &str = "class _S:\n    text = ' turn on the lights '\nclass WhisperModel:\n    def __init__(self, *a, **kw):\n        pass\n    def transcribe(self, audio, **kw):\n        return [_S()], None\n";
 
     fn python() -> Option<PathBuf> {
@@ -664,11 +672,19 @@ mod tests {
 
         let client = running.client.clone();
         assert!(client.transcribes());
-        let (audio, rate) = client.speak("Hello.", &|| false).unwrap().unwrap();
+        let (audio, rate) = client
+            .speak("Hello.", SpeechTone::Neutral, &|| false)
+            .unwrap()
+            .unwrap();
         assert_eq!((audio.len(), rate), (240, 24000));
+        let (warm, _) = client
+            .speak("Hi there.", SpeechTone::Warm, &|| false)
+            .unwrap()
+            .unwrap();
+        assert!(warm.iter().all(|sample| (*sample - 0.5).abs() < 1e-6));
         assert!(audio.iter().all(|s| (*s - 0.25).abs() < 1e-6));
         assert!(
-            matches!(client.speak("bad", &|| false), Err(HighError::Reply(e)) if e.contains("unspeakable"))
+            matches!(client.speak("bad", SpeechTone::Neutral, &|| false), Err(HighError::Reply(e)) if e.contains("unspeakable"))
         );
         let text = client
             .transcribe(&[0.; 512], Instant::now() + Duration::from_secs(3))
@@ -682,7 +698,8 @@ mod tests {
         let started = Instant::now();
         assert!(
             client
-                .speak("long", &|| started.elapsed() > Duration::from_millis(100))
+                .speak("long", SpeechTone::Neutral, &|| started.elapsed()
+                    > Duration::from_millis(100))
                 .unwrap()
                 .is_none()
         );
@@ -691,7 +708,12 @@ mod tests {
             "cancellation stops generation between chunks"
         );
         assert_eq!(
-            client.speak("Hello.", &|| false).unwrap().unwrap().0.len(),
+            client
+                .speak("Hello.", SpeechTone::Neutral, &|| false)
+                .unwrap()
+                .unwrap()
+                .0
+                .len(),
             240,
             "the stream stays in step after a cancel"
         );
@@ -705,7 +727,7 @@ mod tests {
         );
         assert!(!socket.exists());
         assert!(matches!(
-            client.speak("Hello.", &|| false),
+            client.speak("Hello.", SpeechTone::Neutral, &|| false),
             Err(HighError::Broken(_))
         ));
     }
@@ -743,7 +765,11 @@ mod tests {
             "It's about eight fluid ounces, so a quart is four cups.",
         ] {
             let begin = Instant::now();
-            let (audio, rate) = running.client.speak(text, &|| false).unwrap().unwrap();
+            let (audio, rate) = running
+                .client
+                .speak(text, SpeechTone::Neutral, &|| false)
+                .unwrap()
+                .unwrap();
             let seconds = audio.len() as f64 / f64::from(rate);
             eprintln!(
                 "{:?} for {seconds:.2} s of audio at {rate} Hz",
@@ -758,13 +784,20 @@ mod tests {
         assert!(
             running
                 .client
-                .speak(long, &|| begin.elapsed() > Duration::from_millis(200))
+                .speak(long, SpeechTone::Neutral, &|| begin.elapsed()
+                    > Duration::from_millis(200))
                 .unwrap()
                 .is_none()
         );
         eprintln!("cancelled after {:?}", begin.elapsed());
         assert!(begin.elapsed() < Duration::from_secs(1));
-        assert!(running.client.speak("Okay.", &|| false).unwrap().is_some());
+        assert!(
+            running
+                .client
+                .speak("Okay.", SpeechTone::Neutral, &|| false)
+                .unwrap()
+                .is_some()
+        );
 
         let pid = rustix::process::Pid::from_child(&running._reservation.child);
         drop(running);

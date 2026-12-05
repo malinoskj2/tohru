@@ -1,0 +1,40 @@
+{
+  "orcaVersion": "1.4.268",
+  "patchSha256": "1d6318e7e5c9aeaec520c1c0f9f2d8a3014c3a31993df0ed9f0b926a6baf156c",
+  "baseFiles": {
+    "src/cli/specs/bot.ts": "fbf8b70ab847fb1ef6fad175d1fe320944cf0a5b78a74f3c1bf51c1cd338f7a5",
+    "src/main/bots/bot-chat-session.ts": "4e76ff941eb5d3952ace5310cac45746e8ab21fd19d93ba1564c73c0d0e01335",
+    "src/main/bots/bot-preamble.ts": "9e8066f35f1bcc04bd71e4137f8c9d6deb1855a64d8e3283745f5cdd957e9579",
+    "src/main/bots/desktop-voice-continuations.ts": "2635b886d0573747c1518bdbc9ed751670a53ab4ad50b5828467bb693ffecd05",
+    "src/main/bots/desktop-voice-side.ts": "fc038720de445998cb6a59451afad41b7d7fb36f08d80ef0064081260e9fc5b0",
+    "src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts": "04a776b0ecbe2961f0b0fd4592d4e174e29e7d5f24793236f57fb745df70da3c",
+    "src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts": "84f7b150e71e2af04526c2a89547b2281b4102482cc0970d504f0b61c5924582",
+    "src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts": "6c9de6bf3800fea9df3f2e5a2b35419f5434737cff6d957cf8c3115b302ad113",
+    "src/main/runtime/rpc/methods/bots-desktop-chat.ts": "1f733581a6b1ed5a31a503b10c00fe2ce49bdf48a2c886e66cebeb72ff5b75c9",
+    "src/shared/rpc-contract/bots-params.ts": "4fe43b2d125a11936763e32a3b919e84edbcad694f02325e04f9487f604584c8"
+  },
+  "compatibleBases": {
+    "1.4.281": {
+      "baseFiles": {
+        "src/cli/specs/bot.ts": "d289caec44028f4723dce4232d2df84c28f8b50bc6f5c39fe10ee17c33e38942",
+        "src/main/bots/bot-chat-session.ts": "f80e00268cee558d473445395cdde39b96825eb2ea0e6ee805b52b1bca51b8c6",
+        "src/main/bots/bot-preamble.ts": "bc98f2ccc806f06a8e974636e99b5f870de593ff287a2d85eb5d5fde2c287bf1",
+        "src/main/bots/desktop-voice-continuations.ts": "bc572d802a492a0a3fe2448b7704052b1cb84040ed433b40ac3e760941d33b40",
+        "src/main/bots/desktop-voice-side.ts": "fc038720de445998cb6a59451afad41b7d7fb36f08d80ef0064081260e9fc5b0",
+        "src/main/native-chat/agent-session-wire/structured-agent-session-turn-context.ts": "84d89c80a1b8408c718e214771e8439324a363b5691d1f099e33c29feaf3e731",
+        "src/main/runtime/orchestration/db/schema/create-graph-tables-sql.ts": "cc9a83eafca26f5ddb2f0b8b5b1f688a36ec7274b028c5094d6fbd40f03183d0",
+        "src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-coordinator-mail-rig.test-fixture.ts": "6c9de6bf3800fea9df3f2e5a2b35419f5434737cff6d957cf8c3115b302ad113",
+        "src/main/runtime/rpc/methods/bots-desktop-chat.ts": "1f733581a6b1ed5a31a503b10c00fe2ce49bdf48a2c886e66cebeb72ff5b75c9",
+        "src/shared/rpc-contract/bots-params.ts": "b5fb6abe337896cca72e3dddc6f41ba599021b43f02663c34cc99f383cd98a09"
+      },
+      "patches": {
+        "desktop-voice-current-interest.patch": "c0a31d20b11615256673eb8fe560167b70d264ed8f6e6a76ab1b49464c4f5706",
+        "desktop-voice-owner-admission.patch": "927dfbdff7093f2772ee225d4f83e302c0b214af23e628d44d5f87edc76af031",
+        "desktop-voice-quick.patch": "f3690990e8e28cc66000b449fbfd7f0bfdb73a3fed46a563fc2c489e36b1f56b",
+        "desktop-voice-tasks.patch": "aa217656b2e0fc7ee50ee3dc0f6dfdd40f47b929d55f30acab1dfdb751e1f652"
+      }
+    }
+  },
+  "requires": "desktop-bot-auto-steer.patch",
+  "scope": "Isolated native source and scripted provider fixtures"
+}

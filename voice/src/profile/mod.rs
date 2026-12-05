@@ -264,6 +264,7 @@ mod tests {
         fn speak(
             &self,
             _: &str,
+            _: crate::policy::SpeechTone,
             _: &dyn Fn() -> bool,
         ) -> Result<Option<(Vec<f32>, u32)>, HighError> {
             Ok(None)

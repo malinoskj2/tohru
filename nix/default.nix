@@ -31,7 +31,6 @@ let
         cp ${foundationSource}/runtime/pleamar/bindings/''${binding}_luau.rs src/tohru_$binding.rs
       done
       cp ${foundationSource}/runtime/pleamar/bindings/lock.rs src/tohru_lock.rs
-      cp ${foundationSource}/runtime/pleamar/bindings/hyprland-lock-notify-v1.xml src/
       cp ${foundationSource}/runtime/pleamar/bindings/greeter.rs src/tohru_greeter.rs
       mkdir -p tests/runtime
       cp ${foundationSource}/runtime/pleamar/tests/role-install.rs tests/runtime/
@@ -46,7 +45,6 @@ let
     postInstall = ''
       mkdir -p $out/share/licenses/pleamar-tohru
       cp LICENSE THIRD-PARTY.md $out/share/licenses/pleamar-tohru/
-      cp src/hyprland-lock-notify-v1.xml $out/share/licenses/pleamar-tohru/
       cp ${foundationSource}/LICENSE $out/share/licenses/pleamar-tohru/TOHRU-LICENSE
     '';
     postFixup = ''

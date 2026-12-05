@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "Tohru YouTube Context",
+  "version": "1.0",
+  "description": "Shares the active YouTube video's playback state with the local Tohru native host.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtube-context@tohru.local",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "incognito": "not_allowed",
+  "permissions": ["nativeMessaging", "https://www.youtube.com/*"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [{
+    "matches": ["https://www.youtube.com/*"],
+    "js": ["youtube.js"],
+    "run_at": "document_idle"
+  }]
+}

@@ -9,6 +9,7 @@ new headless Claude session with read-only tools, so nothing the author knows re
 import argparse
 import datetime
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -16,6 +17,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+ANTHROPIC_API_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
 PROMPT = """You are reviewing animations of a small pastel dragon mascot for faults. You did not make them, and your job is to
 find what is wrong, not to approve them. Assume every clip has faults until the evidence shows otherwise. Some clips
@@ -49,6 +51,26 @@ End your reply with one JSON object on its own line, exactly this shape, coverin
 """
 
 
+def check_claude_user_settings(cwd, env):
+    config_dir = env.get("CLAUDE_CONFIG_DIR")
+    user_config = cwd / config_dir if config_dir else Path.home() / ".claude"
+    path = user_config / "settings.json"
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise SystemExit(f"Cannot verify Claude settings in {path}. Check that it is readable JSON.") from None
+    if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+        raise SystemExit(f"Cannot verify Claude settings in {path}. Settings and env must be JSON objects.")
+    blocked = [f"env.{name}" for name in ANTHROPIC_API_ENV if name in settings.get("env", {})]
+    if "apiKeyHelper" in settings:
+        blocked.append("apiKeyHelper")
+    if blocked:
+        names = ", ".join(blocked)
+        raise SystemExit(f"Blind review requires the Claude Code subscription login. Remove {names} from {path}.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("packages", nargs="+", help="LABEL=GATE_OUT_DIR, each holding review/")
@@ -63,6 +85,11 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else ROOT / ".tmp/verify/blind" / stamp
     blind = out / "reviewer"
+    env = os.environ.copy()
+    if not args.dry_run:
+        for name in ANTHROPIC_API_ENV:
+            env.pop(name, None)
+        check_claude_user_settings(blind.resolve(), env)
     blind.mkdir(parents=True, exist_ok=True)
     items = [p.split("=", 1) for p in args.packages]
     rng = random.Random(args.seed if args.seed is not None else stamp)
@@ -79,19 +106,20 @@ def main():
         shutil.copy(args.reference, blind / "reference-art.png")
     # A fresh scratch folder per run: frames left by an earlier run would read as extra frames of this one.
     scratch = Path("/tmp") / f"blind-review-{stamp}-{rng.randrange(1 << 30):x}"
-    if scratch.exists():
-        shutil.rmtree(scratch)
-    scratch.mkdir(parents=True)
     prompt = PROMPT.replace("{scratch}", str(scratch))
     (blind / "PROMPT.md").write_text(prompt)
     (out / "key.json").write_text(json.dumps(key, indent=1))
     if args.dry_run:
         print(json.dumps({"blind": str(blind), "key": str(out / "key.json")}))
         return
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
     proc = subprocess.run(["claude", "-p", prompt, "--model", args.model, "--output-format", "text",
+                           "--setting-sources", "user",
                            "--allowedTools", "Read,Glob,Bash(ffmpeg:*),Bash(ls:*),Bash(mkdir:*)",
                            "--disallowedTools", "Edit,Write,Agent,WebFetch,WebSearch"],
-                          cwd=blind, capture_output=True, text=True, timeout=3600)
+                          cwd=blind, env=env, capture_output=True, text=True, timeout=3600)
     shutil.rmtree(scratch, ignore_errors=True)
     (out / "review.md").write_text(proc.stdout + ("\n\nSTDERR:\n" + proc.stderr if proc.stderr.strip() else ""))
     found = None

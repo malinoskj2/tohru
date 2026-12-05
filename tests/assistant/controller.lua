@@ -343,6 +343,8 @@ local function finished_draft(prompt)
     assert(assistant.streaming())
 end
 finished_draft("A speculative question")
+local accepted, reason = assistant.ask("Wait for the draft commit", "v1")
+assert(not accepted and reason == "busy")
 local count = #answers
 commit_callback({}, 1)
 assert(not assistant.streaming() and #answers == count+1 and answers[#answers][1]=="error")
@@ -721,6 +723,72 @@ values["assistant.backend"] = "local"
 local before_local = #spawned
 assert(assistant.ask("Local voice", uuid, {voice_generation = 21, capture_id = "turn-3"}))
 assert(#spawned == before_local + 1 and spawned[#spawned].how.input == "Local voice" and not flagged(spawned[#spawned].args, "--await-settle"), "local turns are never held")
+spawned[#spawned].line({event = "stopped", conversation = uuid})
+
+-- A signed-out boot cache heals while the popup stays closed.
+assistant.configure()
+assistant.close()
+local online = {{id = "orca:Tohru", name = "Tohru", slot = 0, signed_in = true, model = "Orca bot", backend = "orca", can_signin = false}}
+local offline = {{id = "orca:Tohru", name = "Tohru", slot = 0, signed_in = false, model = "Orca offline", backend = "orca", can_signin = false}}
+values["assistant.backend"] = "orca"
+outputs.providers = offline
+assistant.configure()
+assert(not fact.ai_signed_in and not fact.ai_open)
+local before_probe = #runs_of("providers")
+for _ = 1, 29 do every_cbs[1]() end
+assert(#runs_of("providers") == before_probe)
+outputs.providers = online
+every_cbs[1]()
+assert(#runs_of("providers") == before_probe + 1 and fact.ai_signed_in and not fact.ai_open)
+for _ = 1, 30 do every_cbs[1]() end
+assert(#runs_of("providers") == before_probe + 1, "online Orca does not need offline polling")
+
+-- Submitting immediately forces a probe, regardless of the passive retry interval.
+local provider_reply
+local run_fixture = run
+_G.run = function(command, args, done, how)
+    if args[1] == "providers" then
+        assert(not provider_reply, "only one provider command may be in flight")
+        provider_reply = done
+    else
+        run_fixture(command, args, done, how)
+    end
+end
+local function provider_result(providers, code)
+    local callback = assert(provider_reply)
+    provider_reply = nil
+    callback(providers, code or 0)
+end
+values["assistant.orca_bot"] = "Tohru after login"
+assistant.configure()
+provider_result(offline)
+local before_send = #spawned
+text.ai_prompt = "Ask from the popup after boot"
+emit("assistant_send")
+emit("assistant_send")
+assert(provider_reply and #spawned == before_send)
+provider_result(offline)
+assert(#spawned == before_send and text.ai_prompt == "Ask from the popup after boot")
+emit("assistant_send")
+text.ai_prompt = "An edit made while probing"
+provider_result(online)
+assert(#spawned == before_send + 1 and spawned[#spawned].how.input == "Ask from the popup after boot")
+assert(text.ai_prompt == "An edit made while probing")
+spawned[#spawned].line({event = "stopped", conversation = uuid})
+
+values["assistant.orca_bot"] = "Tohru"
+assistant.configure()
+provider_result(offline)
+local before_voice = #spawned
+assert(assistant.ask("Read my calendar", uuid, {voice_generation = 43, capture_id = "turn-4"}))
+assert(provider_reply and assistant.streaming() and #spawned == before_voice)
+assistant.settled("turn-4")
+assistant.settled("turn-5")
+provider_result(online)
+assert(#spawned == before_voice + 1 and spawned[#spawned].how.input == "Read my calendar\n")
+assert(writes[#writes][1] == #spawned and writes[#writes][2] == "settled\n")
+local busy, busy_reason = assistant.ask("Read my messages", uuid)
+assert(not busy and busy_reason == "busy" and not provider_reply)
 spawned[#spawned].line({event = "stopped", conversation = uuid})
 
 print("Assistant provider choice, models, streaming, Stop, ready mark, sign-in, history, voice turn, drafts, memory hand-off, alerts and Orca backend fixtures passed")

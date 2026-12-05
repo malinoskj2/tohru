@@ -12,7 +12,27 @@ return function(settings)
     local send, follow_event
     local draft = nil
     local pending_commit = nil
+    local pending_voice_probe = nil
     local settled_turn = nil
+    -- Each voice turn and acknowledgement starts a new helper. Keep their shared
+    -- API state here for the lifetime of the desktop shell.
+    local anthropic_disabled, anthropic_connect_failures = false, 0
+    local function quick_voice_mode() return anthropic_disabled and "cli" or "desktop" end
+    local function anthropic_event(event)
+        if event.event ~= "anthropic_api" then return false end
+        if anthropic_disabled then return true end
+        local reason = event.disabled
+        if event.connected then anthropic_connect_failures = 0 end
+        if event.connection_failed then
+            anthropic_connect_failures = anthropic_connect_failures + 1
+            if anthropic_connect_failures >= 3 then reason = "repeated connection failures" end
+        end
+        if reason then
+            anthropic_disabled = true
+            log("tohru-assistant: direct Anthropic API disabled until restart (" .. reason .. ")")
+        end
+        return true
+    end
     local DRAFT_PROVIDERS = {claude = true, codex = true}
     local DRAFT_NEEDS_TOOLS = "<<needs-tools>>"
     local function has_needs_tools(value)
@@ -32,7 +52,7 @@ return function(settings)
         for _, listener in ipairs(visibility_listeners) do listener(on) end
     end
     local speech_listeners = {}
-    local probing, probed_at = false, -1
+    local probing, probed_at = nil, -1
     local PROBE_AGAIN = 30000
     local SYNC_EVERY = 15000
     local MEMORY_CHARS = 72
@@ -48,13 +68,6 @@ return function(settings)
     local last_backend_sig = ""
     local unremembered = {}
     local remember, sync_orca
-    every(1000, function()
-        clock = clock + 1000
-        for id, at in pairs(unremembered) do
-            if clock - at >= IDLE_ENDS and not (live and live.conversation == id) then remember(id) end
-        end
-        if sync_orca and not live and clock - synced_at >= SYNC_EVERY then sync_orca(false) end
-    end)
 
     local function setting(key, default)
         local value = settings.value and settings.value(key)
@@ -200,31 +213,56 @@ return function(settings)
         publish_current()
     end
 
-    local function probe(force)
-        if probing or (not force and probed_at >= 0 and clock - probed_at < PROBE_AGAIN) then return end
-        probing = true
+    local function probe(force, on_result)
+        local signature = backend_signature()
+        if probing and probing.signature == signature then
+            if on_result then probing.waiters[#probing.waiters + 1] = on_result end
+            return
+        end
+        if not force and probed_at >= 0 and clock - probed_at < PROBE_AGAIN then return end
+        local mine = {signature = signature, waiters = {on_result}}
+        probing = mine
         local args = append_backend({"providers", "--models", json.encode(models_config())})
         run(helper, args, function(out, code)
-            probing = false
-            probed_at = clock
-            local list = code == 0 and decode(out) or nil
-            if list then
-                for _, provider in ipairs(list) do
-                    provider.meta = provider.model ~= "" and provider.model or "Signed in"
+            local list
+            if probing == mine then
+                probing = nil
+                if signature == backend_signature() then
+                    probed_at = clock
+                    list = code == 0 and decode(out) or nil
+                    if list then
+                        for _, provider in ipairs(list) do
+                            provider.meta = provider.model ~= "" and provider.model or "Signed in"
+                        end
+                        local id = current and providers[current] and providers[current].id
+                        providers = list
+                        model.ai_providers = list
+                        current = id and index_of(id) or nil
+                        fact.ai_loaded = true
+                        settle()
+                    else
+                        fail("Could not list the AI CLIs")
+                    end
                 end
             end
-            if not list then
-                fail("Could not list the AI CLIs")
-                return
-            end
-            local id = current and providers[current] and providers[current].id
-            providers = list
-            model.ai_providers = list
-            current = id and index_of(id) or nil
-            fact.ai_loaded = true
-            settle()
+            for _, waiter in ipairs(mine.waiters) do waiter(list ~= nil) end
         end)
     end
+
+    local function provider_ready()
+        local provider = current and providers[current]
+        return provider and provider.signed_in
+    end
+
+    every(1000, function()
+        clock = clock + 1000
+        for id, at in pairs(unremembered) do
+            if clock - at >= IDLE_ENDS and not (live and live.conversation == id) then remember(id) end
+        end
+        local provider = current and providers[current]
+        if is_orca() and (not provider_ready() or provider.offline_fallback) then probe(false) end
+        if sync_orca and not live and clock - synced_at >= SYNC_EVERY then sync_orca(false) end
+    end)
 
     local function show_turns(turns)
         shown_turns = turns
@@ -464,7 +502,11 @@ return function(settings)
         elseif not cid and is_orca() and want_new_chat and not voice and not is_draft then
             args[#args + 1] = "--new-chat"
         end
-        if voice then args[#args + 1] = "--voice" end
+        if voice then
+            args[#args + 1] = "--voice"
+            args[#args + 1] = "--quick-voice-mode"
+            args[#args + 1] = quick_voice_mode()
+        end
         if opts and opts.draft then args[#args + 1] = "--draft" end
         if opts and opts.semantic then args[#args + 1] = "--semantic" end
         if opts and opts.interrupted and opts.interrupted ~= "" then
@@ -487,9 +529,9 @@ return function(settings)
         return args
     end
 
-    send = function(prompt, voice, opts)
+    send = function(prompt, voice, opts, already_settled)
         prompt = (prompt or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if prompt == "" or live then return false end
+        if prompt == "" or live or pending_commit or pending_voice_probe then return false end
         local provider = current and providers[current]
         if not provider or not provider.signed_in then return false end
         discard_draft()
@@ -517,6 +559,7 @@ return function(settings)
         mine.id = spawn(helper, args, function(line)
             local event = decode(line)
             if not event then return end
+            if anthropic_event(event) then return end
             if mine.following then
                 follow_event(mine, event)
                 return
@@ -571,11 +614,45 @@ return function(settings)
             if mine.id then followers[mine.id] = nil end
             if live == mine then finish({event = "error", message = "tohru-assistant exited with " .. tostring(code)}) end
         end, settle_turn and {input = json.encode(prompt) .. "\n", stdin = "open"} or {input = prompt})
-        if settle_turn and settle_turn == settled_turn then
+        if settle_turn and (already_settled or settle_turn == settled_turn) then
             mine.settle_turn = nil
             write(mine.id, "settled\n")
         end
         return true
+    end
+
+    local function send_voice(prompt, voice_conversation, opts, already_settled)
+        local keep = conversation
+        conversation = voice_conversation
+        local ok = send(prompt, true, opts, already_settled)
+        if not ok then conversation = keep end
+        return ok, live
+    end
+
+    local function finish_voice_probe(request, kind, spoken)
+        for _, listener in ipairs(answer_listeners) do
+            listener(kind, request.conversation, spoken, true, request.generation)
+        end
+    end
+
+    local pending_text_probe = false
+    local function submit_text(prompt, on_sent)
+        if not (prompt or ""):match("%S") or live or pending_commit or pending_voice_probe or pending_text_probe then return end
+        if is_orca() and not provider_ready() then
+            local target, new_chat, signature = conversation, want_new_chat, backend_signature()
+            pending_text_probe = true
+            probe(true, function(ok)
+                pending_text_probe = false
+                local same_home = (target == nil or homes[target]) and homes[conversation]
+                if not ok or signature ~= backend_signature() or new_chat ~= want_new_chat
+                    or (target ~= conversation and not same_home) then return end
+                if send(prompt, false) and on_sent then
+                    on_sent()
+                end
+            end)
+        elseif send(prompt, false) and on_sent then
+            on_sent()
+        end
     end
 
     local function desktop_composing()
@@ -946,7 +1023,10 @@ return function(settings)
             kill(live.id, "int")
             return
         end
-        if send(text.ai_prompt, false) then text.ai_prompt = ""; fact.ai_typed = false end
+        local prompt = text.ai_prompt
+        submit_text(prompt, function()
+            if text.ai_prompt == prompt then text.ai_prompt = ""; fact.ai_typed = false end
+        end)
     end)
     on("assistant_stop", function() if live then kill(live.id, "int") end end)
     on("assistant_copy", function()
@@ -958,7 +1038,7 @@ return function(settings)
     end)
     on("assistant_retry", function()
         for i = #shown_turns, 1, -1 do
-            if shown_turns[i].role == "user" then send(shown_turns[i].text, false); return end
+            if shown_turns[i].role == "user" then submit_text(shown_turns[i].text); return end
         end
     end)
     on("assistant_pick", function(index) pick(index) end)
@@ -1059,11 +1139,35 @@ return function(settings)
         signin = signin,
         settle = function() if #providers > 0 then settle() end end,
         configure = configure,
+        anthropic_event = anthropic_event,
+        quick_voice_mode = quick_voice_mode,
         -- Voice: one conversation per spell of conversation mode; answers go to the provider in use.
-        ask = function(prompt, voice_conversation, opts)
-            if live or pending_commit then return false end
+        ask = function(prompt, voice_conversation, opts, still_current)
+            if live or pending_commit or pending_voice_probe then return false, "busy" end
             prompt = (prompt or ""):gsub("^%s+", ""):gsub("%s+$", "")
-            if prompt == "" then return false end
+            if prompt == "" then return false, "empty" end
+            if not provider_ready() then
+                if not is_orca() then return false, "signin" end
+                local signature = backend_signature()
+                local capture = opts and opts.capture_id
+                local request = {
+                    conversation = voice_conversation, generation = opts and opts.voice_generation,
+                    capture = capture, settled = capture ~= nil and capture == settled_turn,
+                }
+                pending_voice_probe = request
+                probe(true, function(ok)
+                    if pending_voice_probe ~= request then return end
+                    pending_voice_probe = nil
+                    if signature ~= backend_signature() or (still_current and not still_current()) then
+                        finish_voice_probe(request, "stopped", "")
+                    elseif ok and not provider_ready() then
+                        finish_voice_probe(request, "error", "I can't reach Orca at the moment.")
+                    elseif not ok or not send_voice(prompt, voice_conversation, opts, request.settled) then
+                        finish_voice_probe(request, "error", "")
+                    end
+                end)
+                return true
+            end
             local provider = current and providers[current]
             local interrupted = opts and opts.interrupted or ""
             if not is_orca() and draft and provider and draft.provider == provider.id
@@ -1131,28 +1235,38 @@ return function(settings)
                 if live_here() and marker_prefix(live.text) then text.ai_live = "" end
                 return true, live
             end
-            discard_draft()
-            local keep = conversation
-            conversation = voice_conversation
-            local ok = send(prompt, true, opts)
-            if not ok then conversation = keep end
-            return ok, live
+            return send_voice(prompt, voice_conversation, opts)
         end,
         draft = start_draft,
         discard_draft = discard_draft,
         settled = function(turn_id)
             settled_turn = turn_id
+            if turn_id and pending_voice_probe and pending_voice_probe.capture == turn_id then
+                pending_voice_probe.settled = true
+            end
             if turn_id and live and live.settle_turn == turn_id and live.id then
                 live.settle_turn = nil
                 write(live.id, "settled\n")
             end
         end,
         stop = function()
+            if pending_voice_probe then
+                local request = pending_voice_probe
+                pending_voice_probe = nil
+                finish_voice_probe(request, "stopped", "")
+                return
+            end
             if pending_commit then pending_commit.cancelled = true end
             discard_draft()
             if live then kill(live.id, "int") end
         end,
         cancel = function(on_done)
+            if pending_voice_probe then
+                local request = pending_voice_probe
+                pending_voice_probe = nil
+                if on_done then on_done(request.conversation, false) end
+                return
+            end
             if pending_commit then
                 pending_commit.cancelled = true
                 pending_commit.on_done = on_done
@@ -1168,7 +1282,7 @@ return function(settings)
             end
         end,
         rollback = rollback_conversation,
-        streaming = function() return live ~= nil or pending_commit ~= nil end,
+        streaming = function() return live ~= nil or pending_commit ~= nil or pending_voice_probe ~= nil end,
         on_speech = function(listener) speech_listeners[#speech_listeners + 1] = listener end,
         voice_ready = function(chat, request)
             if not is_orca() or not request or request == "" then return end

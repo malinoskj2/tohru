@@ -481,7 +481,7 @@ class LockWrapper(unittest.TestCase):
         tools = self.path / "bin"
         tools.mkdir()
         # No busctl: the test never touches logind's LockedHint.
-        for tool in ("bash", "flock", "sleep", "dirname", "readlink", "python3", "env", "cat", "sha256sum", "cut", "rm", "timeout"):
+        for tool in ("bash", "flock", "sleep", "dirname", "readlink", "python3", "env", "cat", "sha256sum", "cut", "rm"):
             found = shutil.which(tool)
             if found:
                 (tools / tool).symlink_to(found)
@@ -494,29 +494,13 @@ class LockWrapper(unittest.TestCase):
             "if a[0]=='--check': sys.exit(1 if a[1]==os.environ.get('CHECK_FAILS') else 0)\n"
             f"runs=open('{self.runs}','a+'); runs.seek(0); n=len(runs.readlines())\n"
             "runs.write(a[a.index('--scene')+1]+' '+os.environ.get('TOHRU_LOCKER','')+'\\n'); runs.close()\n"
-            "if os.environ['TOHRU_LOCK_RECOVERY']=='1':\n"
-            "    state=os.environ.get('RECOVERY_STATE','locked')\n"
-            "    if state=='unlocked': sys.exit(0)\n"
-            "    if state=='unavailable': sys.exit(76)\n"
             "code=os.environ['EXITS'].split(',')[n]\n"
-            "if code=='kill': os.kill(os.getpid(), signal.SIGKILL)\n"
+            "if code=='segv': os.kill(os.getpid(), signal.SIGKILL)\n"
             "sys.exit(int(code))\n"
         )
         self.runtime.chmod(0o755)
         (self.path / "xdg").mkdir()
-        wayland = self.path / "xdg" / "wayland-test"
-        wayland.touch()
-        instance = self.path / "xdg" / "hypr" / "private-hyprland"
-        instance.mkdir(parents=True)
-        (instance / "hyprland.lock").write_text(f"{os.getpid()}\nwayland-test\n")
-        self.env = {"PATH": str(tools), "HOME": str(self.path), "XDG_RUNTIME_DIR": str(self.path / "xdg"), "WAYLAND_DISPLAY": wayland.name, "TOHRU_RUNTIME": str(self.runtime), "TOHRU_LOCK_SCENE": "styled.plm", "TOHRU_LOCK_PLAIN_SCENE": "plain.plm"}
-        hyprctl = tools / "hyprctl"
-        hyprctl.write_text(
-            '#!/usr/bin/env bash\n'
-            '[[ "$*" == "--instance private-hyprland locked" ]] || exit 2\n'
-            'printf "%s\\n" "${COMPOSITOR_LOCK:-true}"\n'
-        )
-        hyprctl.chmod(0o755)
+        self.env = {"PATH": str(tools), "HOME": str(self.path), "XDG_RUNTIME_DIR": str(self.path / "xdg"), "TOHRU_RUNTIME": str(self.runtime), "TOHRU_LOCK_SCENE": "styled.plm", "TOHRU_LOCK_PLAIN_SCENE": "plain.plm"}
 
     def lock(self, **env):
         result = subprocess.run([str(ROOT / "bin/tohru-lock")], env={**self.env, **env}, text=True, capture_output=True, timeout=30)
@@ -534,34 +518,13 @@ class LockWrapper(unittest.TestCase):
         self.assertIn("using the plain style", result.stderr)
 
     def test_a_crash_or_a_quit_while_locked_relaunches_the_plain_style(self):
-        for exits in ("kill,0", "75,0", "1,kill,0"):
+        for exits in ("segv,0", "75,0", "1,segv,0"):
             with self.subTest(exits=exits):
                 self.runs.unlink(missing_ok=True)
-                result, runs = self.lock(EXITS=exits, HYPRLAND_INSTANCE_SIGNATURE="private-hyprland")
+                result, runs = self.lock(EXITS=exits)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(runs, ["styled.plm 1"] + ["plain.plm 1"] * (len(exits.split(",")) - 1))
-                self.assertIn("checking for a lock to recover", result.stderr)
-
-    def test_an_unlocked_compositor_cancels_recovery(self):
-        result, runs = self.lock(EXITS="75", RECOVERY_STATE="unlocked")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
-
-    def test_recovery_does_not_depend_on_hyprland_ipc(self):
-        (self.path / "bin" / "hyprctl").unlink()
-        result, runs = self.lock(EXITS="75,0")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
-
-    def test_unavailable_compositor_state_has_a_distinct_exit_status(self):
-        result, runs = self.lock(EXITS="75", RECOVERY_STATE="unavailable")
-        self.assertEqual(result.returncode, 76, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1", "plain.plm 1"])
-
-    def test_an_intentional_termination_does_not_relock(self):
-        result, runs = self.lock(EXITS="143", HYPRLAND_INSTANCE_SIGNATURE="private-hyprland")
-        self.assertEqual(result.returncode, 143, result.stderr)
-        self.assertEqual(runs, ["styled.plm 1"])
+                self.assertIn("starting the plain style", result.stderr)
 
     def test_a_refusal_from_the_compositor_is_not_retried(self):
         result, runs = self.lock(EXITS="3")
@@ -571,45 +534,11 @@ class LockWrapper(unittest.TestCase):
     def test_one_locker_at_a_time(self):
         if not (self.path / "bin" / "flock").exists():
             self.skipTest("flock (util-linux) is not on PATH")
-        with open(self.path / "xdg" / ("tohru-lock-"+__import__("hashlib").sha256(b"wayland-test\0").hexdigest()[:16]+".lock"), "w") as held:
+        with open(self.path / "xdg" / ("tohru-lock-"+__import__("hashlib").sha256(b"\0").hexdigest()[:16]+".lock"), "w") as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             result, runs = self.lock(EXITS="0")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(runs, [])
-
-    def test_running_tells_whether_a_locker_runs_without_starting_one(self):
-        env = {**self.env, "COMPOSITOR_LOCK": "false"}
-        result = subprocess.run([str(ROOT / "bin/tohru-lock"), "--running"], env=env, timeout=10)
-        self.assertEqual(result.returncode, 1)
-        self.assertFalse(self.runs.exists())
-
-    def test_recovery_probe_queries_only_the_matching_wayland_session(self):
-        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
-        for value in ("true", "false"):
-            with self.subTest(value=value):
-                result = subprocess.run(command, env={**self.env, "COMPOSITOR_LOCK": value},
-                                        capture_output=True, text=True, timeout=10)
-                self.assertEqual((result.returncode, result.stdout), (0, value + "\n"))
-        result = subprocess.run(command, env={**self.env, "WAYLAND_DISPLAY": "other-display"},
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual((result.returncode, result.stdout), (1, ""))
-
-    def test_recovery_probe_skips_unusable_matching_records(self):
-        for name, pid in (("a-dead", 2147483647), ("b-reused-pid", os.getpid())):
-            stale = self.path / "xdg" / "hypr" / name
-            stale.mkdir()
-            (stale / "hyprland.lock").write_text(f"{pid}\nwayland-test\n")
-        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
-        result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=5)
-        self.assertEqual((result.returncode, result.stdout), (0, "true\n"))
-
-    def test_recovery_probe_bounds_a_compositor_that_ignores_term(self):
-        hyprctl = self.path / "bin" / "hyprctl"
-        hyprctl.write_text("#!/usr/bin/env bash\ntrap '' TERM\nexec sleep 20\n")
-        command = [str(ROOT / "bin/tohru-lock"), "--compositor-lock-state"]
-        result = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=5)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
 
     def test_without_required_flock_it_reports_failure_before_lock_start(self):
         (self.path / "bin" / "flock").unlink(missing_ok=True)

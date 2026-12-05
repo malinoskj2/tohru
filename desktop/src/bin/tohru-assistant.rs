@@ -1,3 +1,4 @@
+use std::io::Read as _;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
@@ -35,6 +36,34 @@ fn shown(conversation: &tohru_desktop::assistant::store::Conversation) -> Value 
 #[expect(clippy::too_many_lines, reason = "one arm per subcommand")]
 fn run(command: Command) -> Result<u8> {
     match command {
+        Command::QuickStateBenchmark { bot } => {
+            let measured = tohru_desktop::assistant::quick_state::benchmark(&bot)
+                .map_err(|error| AssistantError::Exit(error.to_string()))?;
+            let over_budget = measured["p95_ms"].as_f64().is_some_and(|p95| p95 >= 20.0);
+            emit(measured);
+            Ok(u8::from(over_budget))
+        }
+        Command::QuickProgressRefresh { bot } => {
+            tohru_desktop::assistant::quick_state::refresh_progress(&bot)
+                .map_err(|error| AssistantError::Exit(error.to_string()))?;
+            Ok(0)
+        }
+        Command::QuickStateReplay { args, show_text } => {
+            let (_, bot, ..) = resolve_backend_config(&args.backend);
+            let mut turn = String::new();
+            std::io::stdin().take(8_193).read_to_string(&mut turn)?;
+            if turn.len() > 8_192 || turn.trim().is_empty() {
+                return Err(AssistantError::Exit(
+                    "Supply one voice transcript on stdin".into(),
+                ));
+            }
+            let mut replay = quick::replay(&args, &bot, turn.trim());
+            if !show_text && let Some(fields) = replay.as_object_mut() {
+                fields.shift_remove("text");
+            }
+            emit(replay);
+            Ok(0)
+        }
         Command::VoiceReady {
             conversation,
             request,

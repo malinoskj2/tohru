@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run real native queue/admission/IPC tests without a model or physical audio."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 
@@ -9,7 +10,8 @@ TESTS = [
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-start.test.ts',
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-start-unknown.test.ts',
     'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-worker-reuse.test.ts',
-    'src/main/runtime/rpc/methods/orchestration/worker/start/placement/worker-terminal-custody-at-creation.test.ts',
+    'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff.test.ts',
+    'src/main/runtime/orchestration/terminal-authority/structured-sessions/structured-chat-voice-handoff-recovery.test.ts',
     'src/main/bots/desktop-voice-task-queue.test.ts',
     'src/main/bots/desktop-voice-continuations.test.ts',
     'src/main/native-chat/agent-session-wire/publication/history/agent-read-journal-page.test.ts',
@@ -22,6 +24,17 @@ TESTS = [
     'src/shared/agent-session/view/structured-agent-session-queued-cards.test.ts',
 ]
 
+
+def native_tests(source):
+    worker_start = 'src/main/runtime/rpc/methods/orchestration/worker/start/'
+    version = json.loads((source / 'package.json').read_text())['version']
+    custody = {
+        '1.4.268': 'placement/worker-terminal-custody-at-creation.test.ts',
+        '1.4.281': 'readiness/worker-start-background-readiness.test.ts',
+    }
+    return [*TESTS, worker_start + custody[version]]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True, type=Path)
@@ -32,7 +45,7 @@ def main():
         parser.error('source and output must be isolated under this worktree .tmp')
     output.mkdir(parents=True, exist_ok=True)
     commands = [
-        ['node', 'node_modules/vitest/vitest.mjs', 'run', '--config', 'config/vitest.config.ts', *TESTS, '--maxWorkers=2'],
+        ['node', 'node_modules/vitest/vitest.mjs', 'run', '--config', 'config/vitest.config.ts', *native_tests(source), '--maxWorkers=2'],
         ['node', 'node_modules/typescript/bin/tsc', '--noEmit', '-p', 'config/tsconfig.node.json', '--composite', 'false'],
         ['node', 'node_modules/typescript/bin/tsc', '--noEmit', '-p', 'config/tsconfig.tc.cli.json', '--composite', 'false'],
     ]
