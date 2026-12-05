@@ -40,6 +40,7 @@
     "type": "notify",
     "timeout": 30,
     "install": false,
+    "refuse_manual_stop": true,
     "restart_prevent_exit_status": 3
   },
   "shortcuts": {

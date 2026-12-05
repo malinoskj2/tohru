@@ -34,6 +34,8 @@ pub struct ServiceSpec {
     pub kill_mode: Option<String>,
     pub timeout: Option<u64>,
     pub restart_prevent_exit_status: Option<u64>,
+    #[serde(default)]
+    pub refuse_manual_stop: bool,
     #[serde(default = "install_default")]
     pub install: bool,
 }
@@ -137,8 +139,15 @@ pub fn unit_text(
     let mut text = String::new();
     let _ = write!(
         text,
-        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n\n[Service]\nType={kind}\nExecStart={}\nRestart=on-failure\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
+        "[Unit]\nDescription={}\nPartOf={target}\nAfter={target}\nConditionEnvironment=WAYLAND_DISPLAY\n",
         spec.description,
+    );
+    if spec.refuse_manual_stop {
+        let _ = writeln!(text, "RefuseManualStop=yes");
+    }
+    let _ = write!(
+        text,
+        "\n[Service]\nType={kind}\nExecStart={}\nRestart=on-failure\nRestartSec=2\nKillMode={}\nStandardOutput=journal\nStandardError=journal\n",
         exec.join(" "),
         spec.kill_mode.as_deref().unwrap_or("control-group"),
     );
@@ -260,6 +269,7 @@ mod tests {
                 && lock.contains("NotifyAccess=all\nTimeoutStartSec=30\n")
         );
         assert!(lock.contains("RestartPreventExitStatus=3\n") && !lock.contains("WantedBy="));
+        assert!(lock.contains("RefuseManualStop=yes\n\n[Service]\n"));
         let launcher = unit_text(
             specs.get("launcher").unwrap(),
             Path::new("/opt/Tohru % 1/bin"),
@@ -268,6 +278,7 @@ mod tests {
         )
         .unwrap();
         assert!(launcher.contains("KillMode=process"));
+        assert!(!launcher.contains("RefuseManualStop="));
         assert!(launcher.contains("ExecStart=\"/opt/Tohru %% 1/bin/tohru-launcher-run\""));
         assert!(launcher.ends_with("Environment=\"TOHRU_MANAGED_CONFIG=/config/managed.toml\"\n\n[Install]\nWantedBy=graphical-session.target\n"));
         let output = root.path().join("units");
@@ -312,6 +323,7 @@ mod tests {
             kill_mode: None,
             timeout: None,
             restart_prevent_exit_status: None,
+            refuse_manual_stop: false,
             install: true,
         };
         let text = unit_text(

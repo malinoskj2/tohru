@@ -86,6 +86,8 @@ let
       PartOf = [ cfg.systemd.target ];
       After = [ cfg.systemd.target ];
       ConditionEnvironment = "WAYLAND_DISPLAY";
+    } // lib.optionalAttrs (spec.refuse_manual_stop or false) {
+      RefuseManualStop = true;
     };
     Service = {
       ExecStart = "${cfg.package}/bin/${spec.program}";

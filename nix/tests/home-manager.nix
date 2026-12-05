@@ -179,6 +179,8 @@ assert pkgs.lib.hasInfix "[assistant.voice_profiles.low]\nprecision = \"float32\
 assert !(pkgs.lib.hasInfix "voice_profiles" quietManaged) && !(pkgs.lib.hasInfix "voice_profiles" orcaManaged);
 assert serviced.systemd.user.services.tohru-launcher.Service.KillMode == "process";
 assert serviced.systemd.user.services.tohru-lock.Service.Type == "notify";
+assert serviced.systemd.user.services.tohru-lock.Unit.RefuseManualStop;
+assert !(serviced.systemd.user.services.tohru-launcher.Unit ? RefuseManualStop);
 assert builtins.all (name: serviced.systemd.user.services.${name}.Service.KillMode == "control-group")
   [ "tohru-bar" "tohru-session" "tohru-notifications" ];
 {

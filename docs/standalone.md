@@ -187,6 +187,11 @@ fallback remain native; accepting a request or setting logind LockedHint is neve
 used as evidence of locking. LockedHint is set after protocol confirmation and
 cleared after a successful native unlock.
 
+Systemd refuses a direct stop or restart of `tohru-lock.service`. Stopping the
+locker while the compositor is locked can leave a locked screen without a
+password prompt. Unlock normally before servicing the locker. The unit still
+stops when the graphical session target stops.
+
 Default `idle.owner = "external"` keeps your existing manager. To give Tohru idle
 ownership, configure:
 
