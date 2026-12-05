@@ -26,7 +26,7 @@ journalctl --user -u tohru-bar.service --since today -o cat | tohru-voice --firs
 
 End of speech is the last window the voice detector heard as speech, about 80 ms after the last audible sample. For an acknowledged turn, `first_audio_ms` is the acknowledgement and `answer_audio_ms` the answer behind it.
 
-`tools/voice-first-audio.py` measures the same interval end to end with the real models. It plays recorded utterances through a fake microphone in real time and timestamps the first audible sample written to a fake speaker. Device and room latency are excluded.
+`tools/voice-first-audio.py` plays recorded utterances through a fake microphone in real time and timestamps the first audible sample written to a fake speaker. Device and room latency are excluded. For paths that use Claude, set `TOHRU_ANTHROPIC_TEST_BASE` to the numeric HTTP loopback address and port of a mock Anthropic server. The timing includes the fixture's response delay.
 
 Measured on an RTX 5090 desktop with synthesized utterances, in milliseconds (p50 / p95):
 

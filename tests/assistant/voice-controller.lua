@@ -951,6 +951,8 @@ do
     local offline = {{id = "orca:Tohru", name = "Tohru", slot = 0, signed_in = false, model = "Orca offline", backend = "orca", can_signin = false}}
     local probe_reply
     local chats = {}
+    local logs = {}
+    _G.log = function(message) logs[#logs + 1] = message end
     local spawn_fixture = spawn
     _G.model = {}
     _G.spawn = function(command, args, line, exit, how)
@@ -1021,4 +1023,27 @@ do
     assert(#chats == 3 and chats[3].prompt == "Read the personal calendar instead")
     assert(not has(chats[3].args, "--conversation", "popup-thread"), "replacement was sent to the popup chat")
     assert(has(chats[3].args, "--conversation", "voice-thread"), "replacement must stay in its voice chat")
+
+    for _ = 1, 2 do chats[3].line({event = "anthropic_api", connection_failed = true}) end
+    assert(controller.quick_voice_mode() == "desktop")
+    chats[3].line({event = "anthropic_api", connected = true})
+    chats[3].line({event = "anthropic_api", connection_failed = true})
+    assert(controller.quick_voice_mode() == "desktop")
+    chats[3].line({event = "anthropic_api", disabled = "credits or billing blocked the request"})
+    chats[3].line({event = "anthropic_api", disabled = "credits or billing blocked the request"})
+    assert(controller.quick_voice_mode() == "cli" and #logs == 1 and logs[1]:find("billing", 1, true))
+    chats[3].line({event = "done"})
+    proc.line({event = "ack_draft", text = "Check the build", token = "latched"})
+    local ack = helpers[#helpers]
+    assert(ack.args[1] == "ack" and has(ack.args, "--quick-voice-mode", "cli"))
+    proc.line({event = "turn", text = "Check the build", ack_token = "latched"})
+    assert(#chats == 4 and has(chats[4].args, "--quick-voice-mode", "cli"))
+
+    local restarted = assert(loadfile("shell/assistant/controller.luau"))()({
+        provider = function() return "codex" end,
+        value = function(key) return backend[key] and backend[key].value end,
+    })
+    assert(restarted.quick_voice_mode() == "desktop")
+    for _ = 1, 3 do restarted.anthropic_event({event = "anthropic_api", connection_failed = true}) end
+    assert(restarted.quick_voice_mode() == "cli" and #logs == 2 and logs[2]:find("repeated connection failures", 1, true))
 end

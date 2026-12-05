@@ -1,18 +1,57 @@
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::cli::QuickVoiceMode;
+
 const API: &str = "https://api.anthropic.com";
 const VERSION: &str = "2023-06-01";
 const KEY_LIMIT: u64 = 64 * 1024;
+const ERROR_LIMIT: u64 = 8 * 1024;
+const TEST_BASE: &str = "TOHRU_ANTHROPIC_TEST_BASE";
+
+static DISABLED: LazyLock<Arc<OnceLock<DisableReason>>> = LazyLock::new(Arc::default);
+
+pub(super) fn is_disabled() -> bool {
+    DISABLED.get().is_some()
+}
+
+pub(super) fn configured_client(key_file: &str, mode: QuickVoiceMode) -> Option<Client> {
+    if is_disabled() {
+        return None;
+    }
+    if let Some(base) = std::env::var_os(TEST_BASE) {
+        if base == "off" {
+            return None;
+        }
+        let base = base.to_str().expect("test API base must be UTF-8");
+        return Some(Client::loopback(base, Arc::clone(&DISABLED), mode));
+    }
+    #[cfg(test)]
+    {
+        let _ = key_file;
+        panic!("Anthropic tests must use a mock API and synthetic credentials");
+    }
+    #[cfg(not(test))]
+    {
+        let key = api_key(key_file)?;
+        if ureq::http::HeaderValue::from_str(&key).is_err() {
+            disable(&DISABLED, DisableReason::Authentication, mode);
+            return None;
+        }
+        Some(Client::new(key, API, Arc::clone(&DISABLED), mode))
+    }
+}
 
 /// The API key from `ANTHROPIC_API_KEY`, else from `key_file`, else from
 /// `$XDG_CONFIG_HOME/tohru/anthropic-key`: the bare key on one line, or a dotenv-style file
 /// with an `ANTHROPIC_API_KEY=` line. Never logged.
-#[must_use]
-pub fn api_key(key_file: &str) -> Option<String> {
+#[cfg(not(test))]
+fn api_key(key_file: &str) -> Option<String> {
     if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
         && !key.trim().is_empty()
     {
@@ -29,8 +68,8 @@ pub fn api_key(key_file: &str) -> Option<String> {
     key
 }
 
-#[must_use]
-pub fn default_key_file() -> PathBuf {
+#[cfg(not(test))]
+fn default_key_file() -> std::path::PathBuf {
     crate::paths::xdg(crate::paths::Xdg::Config).join("tohru/anthropic-key")
 }
 
@@ -97,42 +136,133 @@ pub struct Client {
     agent: ureq::Agent,
     key: String,
     base: String,
+    disabled: Arc<OnceLock<DisableReason>>,
+    mode: QuickVoiceMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DisableReason {
+    Authentication,
+    Billing,
+    Permission,
+}
+
+impl DisableReason {
+    fn from_status(status: u16, body: &mut ureq::Body) -> Option<Self> {
+        match status {
+            401 => Some(Self::Authentication),
+            402 => Some(Self::Billing),
+            403 => Some(Self::Permission),
+            400 => {
+                let text = body
+                    .with_config()
+                    .limit(ERROR_LIMIT)
+                    .read_to_string()
+                    .ok()?;
+                let value: Value = serde_json::from_str(&text).ok()?;
+                let error = &value["error"];
+                if error["type"] == "billing_error" {
+                    return Some(Self::Billing);
+                }
+                let message = error["message"].as_str()?.to_ascii_lowercase();
+                (error["type"] == "invalid_request_error"
+                    && (message.contains("credit balance is too low")
+                        || message.contains("spend limit")))
+                .then_some(Self::Billing)
+            }
+            _ => None,
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Authentication => "authentication failed",
+            Self::Billing => "credits or billing blocked the request",
+            Self::Permission => "access forbidden",
+        }
+    }
+}
+
+#[expect(
+    clippy::print_stderr,
+    reason = "standalone commands have no desktop logger"
+)]
+fn disable(disabled: &OnceLock<DisableReason>, reason: DisableReason, mode: QuickVoiceMode) {
+    if disabled.set(reason).is_ok() {
+        let reason = reason.description();
+        if mode == QuickVoiceMode::Desktop {
+            super::emit(json!({"event": "anthropic_api", "disabled": reason}));
+        } else {
+            eprintln!("tohru-assistant: direct Anthropic API disabled ({reason})");
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
     Http(String),
     Status(u16),
+    Disabled,
     Refused,
     Stopped,
     Malformed,
 }
 
 impl Client {
-    #[must_use]
-    pub fn new(key: String) -> Self {
-        Self::with_base(key, API)
+    fn loopback(base: &str, disabled: Arc<OnceLock<DisableReason>>, mode: QuickVoiceMode) -> Self {
+        let address = base
+            .strip_prefix("http://")
+            .and_then(|address| address.trim_end_matches('/').parse::<SocketAddr>().ok())
+            .filter(|address| address.ip().is_loopback())
+            .expect("test API base must be http:// with a numeric loopback address and port");
+        Self::new(
+            "test-key".into(),
+            &format!("http://{address}"),
+            disabled,
+            mode,
+        )
     }
 
-    #[must_use]
-    pub fn with_base(key: String, base: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
+    fn new(
+        key: String,
+        base: &str,
+        disabled: Arc<OnceLock<DisableReason>>,
+        mode: QuickVoiceMode,
+    ) -> Self {
+        assert!(!cfg!(test) || base != API, "live Anthropic API in a test");
+        let mut config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
             .timeout_connect(Some(Duration::from_secs(5)))
-            .user_agent("tohru-assistant")
-            .build()
-            .into();
+            .user_agent("tohru-assistant");
+        if base != API {
+            config = config.proxy(None);
+        }
         Self {
-            agent,
+            agent: config.build().into(),
             key,
-            base: base.trim_end_matches('/').to_owned(),
+            base: base.to_owned(),
+            disabled,
+            mode,
         }
     }
 
-    /// Opens the TLS connection the next call reuses; failures are left to that call.
+    pub(super) fn is_disabled(&self) -> bool {
+        self.disabled.get().is_some()
+    }
+
+    fn observe_status(&self, status: u16, body: &mut ureq::Body) {
+        if let Some(reason) = DisableReason::from_status(status, body) {
+            disable(&self.disabled, reason, self.mode);
+        }
+    }
+
+    /// Opens the TLS connection the next call reuses and records a permanent rejection.
     pub fn warm(&self) {
-        let _ = self
+        if self.is_disabled() {
+            return;
+        }
+        let result = self
             .agent
             .get(format!("{}/v1/models?limit=1", self.base))
             .config()
@@ -140,8 +270,15 @@ impl Client {
             .build()
             .header("x-api-key", &self.key)
             .header("anthropic-version", VERSION)
-            .call()
-            .and_then(|mut response| response.body_mut().read_to_vec());
+            .call();
+        if let Ok(mut response) = result {
+            let status = response.status().as_u16();
+            let body = response.body_mut();
+            self.observe_status(status, body);
+            if status == 200 {
+                let _ = body.with_config().limit(ERROR_LIMIT).read_to_vec();
+            }
+        }
     }
 
     /// Streams one reply, passing each text delta to `on_text`. `system` blocks marked `true`
@@ -152,6 +289,12 @@ impl Client {
         on_text: &mut dyn FnMut(&str),
         stopped: &dyn Fn() -> bool,
     ) -> Result<String, Failure> {
+        if self.is_disabled() {
+            return Err(Failure::Disabled);
+        }
+        if stopped() {
+            return Err(Failure::Stopped);
+        }
         let system: Vec<Value> = request
             .system
             .iter()
@@ -174,7 +317,7 @@ impl Client {
             "output_config": {"effort": request.effort},
         });
         let deadline = Instant::now() + request.timeout;
-        let mut response = self
+        let result = self
             .agent
             .post(format!("{}/v1/messages", self.base))
             .config()
@@ -183,10 +326,22 @@ impl Client {
             .header("x-api-key", &self.key)
             .header("anthropic-version", VERSION)
             .header("content-type", "application/json")
-            .send(body.to_string())
-            .map_err(|error| Failure::Http(error.to_string()))?;
+            .send(body.to_string());
+        if stopped() {
+            return Err(Failure::Stopped);
+        }
+        let mut response = result.map_err(|error| {
+            if self.mode == QuickVoiceMode::Desktop && connection_failure(&error) {
+                super::emit(json!({"event": "anthropic_api", "connection_failed": true}));
+            }
+            Failure::Http(error.to_string())
+        })?;
         let status = response.status().as_u16();
+        if self.mode == QuickVoiceMode::Desktop {
+            super::emit(json!({"event": "anthropic_api", "connected": true}));
+        }
         if status != 200 {
+            self.observe_status(status, response.body_mut());
             return Err(Failure::Status(status));
         }
         let reader = BufReader::new(response.body_mut().as_reader());
@@ -225,6 +380,19 @@ impl Client {
         } else {
             Err(Failure::Malformed)
         }
+    }
+}
+
+fn connection_failure(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Io(error) => matches!(
+            error.kind(),
+            ErrorKind::ConnectionRefused
+                | ErrorKind::NetworkUnreachable
+                | ErrorKind::HostUnreachable
+        ),
+        _ => false,
     }
 }
 
@@ -415,7 +583,7 @@ mod tests {
             }
             requests
         });
-        let client = Client::with_base("sk-test".into(), &base);
+        let client = Client::loopback(&base, Arc::default(), QuickVoiceMode::Standalone);
         client.warm();
         let mut seen = Vec::new();
         let text = client

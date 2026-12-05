@@ -96,8 +96,15 @@ pub fn ack_command(args: &AckArgs) -> super::Result<u8> {
     );
     let user = pyjson::dumps_unicode(&json!({"owner_said": said}));
     let started = Instant::now();
-    let (transport, reply) = match api_client() {
-        Some(client) => ("api", over_api(&client, &system, &user, &run)),
+    let (transport, reply) = match api_client(args.quick_voice_mode) {
+        Some(client) => {
+            let reply = over_api(&client, &system, &user, &run);
+            if client.is_disabled() && !run.stopped() {
+                ("cli", over_cli(&system, &user, &run))
+            } else {
+                ("api", reply)
+            }
+        }
         None => ("cli", over_cli(&system, &user, &run)),
     };
     drop(guard);

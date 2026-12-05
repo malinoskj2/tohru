@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Measure one quick-voice exchange end to end with real Orca reads and a real Claude call.
+"""Measure one quick-voice exchange with real Orca reads and a loopback Anthropic fixture.
 
 Runs the given tohru-assistant's own orca_quick_voice. Only the two Home-writing
 `voice-side` phases and the Home hand-off are replaced: `begin` returns the real
-Home history read through `agent read`, and `finish` records nothing. Each run is
-billed. Rows go to stdout as JSON lines with no prompt or answer text unless --show.
+Home history read through `agent read`, and `finish` records nothing.
+Rows go to stdout as JSON lines with no prompt or answer text unless --show.
 """
 import argparse
 import importlib.machinery
@@ -16,10 +16,15 @@ import tempfile
 import time
 from pathlib import Path
 
+from anthropic_fixture import mock_env
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(path, scratch):
+    env = mock_env(os.environ, Path(scratch) / "claude")
+    os.environ.clear()
+    os.environ.update(env)
     os.environ["TOHRU_ASSISTANT_SCRATCH"] = scratch
     sys.path.insert(0, str(ROOT / "bin"))
     loader = importlib.machinery.SourceFileLoader("tohru_assistant_measured", str(path))
