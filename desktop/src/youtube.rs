@@ -2,12 +2,13 @@
 
 mod captions;
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -71,12 +72,16 @@ fn utf8_tail(text: &str, max_bytes: usize) -> &str {
     &text[start..]
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path, limit: usize) -> io::Result<T> {
+fn open_observation(path: &Path) -> io::Result<File> {
     let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .read(true)
         .custom_flags(flags.bits().cast_signed())
-        .open(path)?;
+        .open(path)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path, limit: usize) -> io::Result<T> {
+    let file = open_observation(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.len() > limit as u64 {
         return Err(io::Error::new(
@@ -197,15 +202,18 @@ fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(frame))
 }
 
-fn receive(input: &mut impl Read, file: &Path, mut prefetch: impl FnMut(String)) -> io::Result<()> {
-    let mut selected = None;
+fn receive(
+    input: &mut impl Read,
+    file: &Path,
+    mut select: impl FnMut(Option<String>),
+) -> io::Result<()> {
     while let Some(frame) = read_frame(input)? {
         let Ok(message) = serde_json::from_slice::<Message>(&frame) else {
             continue;
         };
         let Some(video) = message.video else {
             clear(file)?;
-            selected = None;
+            select(None);
             continue;
         };
         if !video.valid() {
@@ -217,10 +225,7 @@ fn receive(input: &mut impl Read, file: &Path, mut prefetch: impl FnMut(String))
             video,
         };
         assistant::write_private(file, &serde_json::to_string(&state)?)?;
-        if selected.as_ref() != Some(&id) {
-            selected = Some(id.clone());
-            prefetch(id);
-        }
+        select(Some(id));
     }
     Ok(())
 }
@@ -245,24 +250,27 @@ pub fn run_host() -> anyhow::Result<()> {
         .open(directory.join("youtube-native.lock"))?;
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     let cache = assistant::private_dir(&cache_directory())?;
-    let latest = Arc::new(Mutex::new(None::<String>));
+    let latest = Arc::new(Mutex::new(None));
     let pending = Arc::clone(&latest);
     let (wake, work) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("youtube-captions".into())
         .spawn(move || {
+            let mut schedule = captions::PrefetchSchedule::default();
             while work.recv().is_ok() {
-                let Some(id) = pending.lock().ok().and_then(|mut latest| latest.take()) else {
-                    continue;
+                let Ok(current) = pending.lock().map(|latest| latest.clone()) else {
+                    return;
                 };
-                if let Err(error) = captions::prefetch(&cache, &id) {
+                if let Err(error) = schedule.update(current.as_deref(), Instant::now, |id| {
+                    captions::prefetch(&cache, id)
+                }) {
                     let _ = writeln!(io::stderr().lock(), "YouTube caption prefetch: {error}");
                 }
             }
         })?;
-    let result = receive(&mut io::stdin().lock(), &file, |id| {
+    let result = receive(&mut io::stdin().lock(), &file, |current| {
         if let Ok(mut latest) = latest.lock() {
-            *latest = Some(id);
+            *latest = current;
         }
         let _ = wake.try_send(());
     });
@@ -281,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn processes_updates_and_prefetches_once_per_selection() {
+    fn processes_playback_updates_and_forwards_each_valid_observation() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(STATE_FILE);
         let mut stream = Vec::new();
@@ -296,7 +304,13 @@ mod tests {
         message(&video, &mut stream);
         let mut ids = Vec::new();
         receive(&mut stream.as_slice(), &file, |id| ids.push(id)).unwrap();
-        assert_eq!(ids, ["abcdefghijk"]);
+        assert_eq!(
+            ids,
+            [
+                Some("abcdefghijk".to_owned()),
+                Some("abcdefghijk".to_owned())
+            ]
+        );
         let stored: State = read_json(&file, FRAME_BYTES).unwrap();
         assert_eq!(stored.video.position_ms, 45_000);
         let playing = snapshot_at(&file, dir.path(), stored.observed_ms + 2000).unwrap();
@@ -306,7 +320,7 @@ mod tests {
 
         stream.clear();
         message(&Value::Null, &mut stream);
-        receive(&mut stream.as_slice(), &file, |_| panic!("no video")).unwrap();
+        receive(&mut stream.as_slice(), &file, |id| assert_eq!(id, None)).unwrap();
         assert!(!file.exists());
     }
 

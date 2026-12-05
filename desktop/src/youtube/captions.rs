@@ -3,12 +3,12 @@ use std::fs::{self, FileTimes};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{read_json, utf8_tail, valid_id};
+use super::{open_observation, read_json, utf8_tail, valid_id};
 use crate::assistant::write_private;
 
 const CACHE_ENTRIES: usize = 64;
@@ -17,6 +17,55 @@ const METADATA_BYTES: usize = 4 * 1024 * 1024;
 const DOWNLOAD_BYTES: usize = 4 * 1024 * 1024;
 const WINDOW_MS: u64 = 90_000;
 const WINDOW_BYTES: usize = 1200;
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(45),
+];
+
+pub(super) enum PrefetchOutcome {
+    Ready,
+    Missing,
+}
+
+#[derive(Default)]
+pub(super) struct PrefetchSchedule {
+    selection: String,
+    retry: usize,
+    next_attempt: Option<Instant>,
+}
+
+impl PrefetchSchedule {
+    pub(super) fn update(
+        &mut self,
+        current: Option<&str>,
+        clock: impl Fn() -> Instant,
+        fetch: impl FnOnce(&str) -> anyhow::Result<PrefetchOutcome>,
+    ) -> anyhow::Result<()> {
+        let Some(id) = current else {
+            *self = Self::default();
+            return Ok(());
+        };
+        let now = clock();
+        if id != self.selection {
+            id.clone_into(&mut self.selection);
+            self.retry = 0;
+            self.next_attempt = Some(now);
+        }
+        if self.next_attempt.is_none_or(|due| now < due) {
+            return Ok(());
+        }
+        let result = fetch(id);
+        // The next heartbeat after this deadline can retry. Measure from fetch completion.
+        self.next_attempt = if matches!(result, Ok(PrefetchOutcome::Ready)) {
+            None
+        } else {
+            RETRY_DELAYS.get(self.retry).map(|delay| clock() + *delay)
+        };
+        self.retry += 1;
+        result.map(|_| ())
+    }
+}
 
 #[derive(Deserialize)]
 struct Tracks {
@@ -175,19 +224,32 @@ fn prune(cache: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn prefetch(cache: &Path, id: &str) -> anyhow::Result<()> {
+fn read_cues(file: &Path) -> io::Result<Vec<Cue>> {
+    let cues: Vec<Cue> = read_json(file, CACHE_BYTES)?;
+    if cues.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "empty caption cache entry",
+        ));
+    }
+    Ok(cues)
+}
+
+pub(super) fn prefetch(cache: &Path, id: &str) -> anyhow::Result<PrefetchOutcome> {
     let file = entry(cache, id);
-    if let Ok(existing) = fs::File::open(&file) {
-        existing.set_times(FileTimes::new().set_modified(SystemTime::now()))?;
+    if read_cues(&file).is_ok() {
+        open_observation(&file)?.set_times(FileTimes::new().set_modified(SystemTime::now()))?;
         prune(cache)?;
-        return Ok(());
+        return Ok(PrefetchOutcome::Ready);
     }
     let tracks = track_metadata(id)?;
     let cues = [tracks.manual, tracks.automatic]
         .iter()
         .filter_map(|group| choose(group.as_ref()?, tracks.language.as_deref()))
         .find_map(download);
-    let Some(cues) = cues else { return Ok(()) };
+    let Some(cues) = cues else {
+        return Ok(PrefetchOutcome::Missing);
+    };
     let encoded = serde_json::to_string(&cues)?;
     anyhow::ensure!(
         encoded.len() <= CACHE_BYTES,
@@ -195,11 +257,11 @@ pub(super) fn prefetch(cache: &Path, id: &str) -> anyhow::Result<()> {
     );
     write_private(&file, &encoded)?;
     prune(cache)?;
-    Ok(())
+    Ok(PrefetchOutcome::Ready)
 }
 
 pub(super) fn window(cache: &Path, id: &str, position: u64) -> Value {
-    let Ok(cues) = read_json::<Vec<Cue>>(&entry(cache, id), CACHE_BYTES) else {
+    let Ok(cues) = read_cues(&entry(cache, id)) else {
         return json!({"status": "not_ready"});
     };
     let from = position.saturating_sub(WINDOW_MS);
@@ -227,6 +289,74 @@ pub(super) fn window(cache: &Path, id: &str, position: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn active_video_recovers_after_a_failed_fetch() {
+        let cache = tempfile::tempdir().unwrap();
+        let id = "abcdefghijk";
+        write_private(&entry(cache.path(), id), "[]").unwrap();
+        let started = Instant::now();
+        let now = Cell::new(started);
+        let attempts = Cell::new(0);
+        let fetch = |fetch_id: &str| {
+            assert_eq!(fetch_id, id);
+            attempts.set(attempts.get() + 1);
+            anyhow::ensure!(attempts.get() > 1, "temporary YouTube failure");
+            write_private(
+                &entry(cache.path(), id),
+                r#"[{"start":1000,"end":2000,"text":"recovered captions"}]"#,
+            )?;
+            Ok(PrefetchOutcome::Ready)
+        };
+
+        let mut schedule = PrefetchSchedule::default();
+        assert!(schedule.update(Some(id), || now.get(), fetch).is_err());
+        assert_eq!(window(cache.path(), id, 1500)["status"], "not_ready");
+
+        now.set(started + Duration::from_secs(4));
+        schedule.update(Some(id), || now.get(), fetch).unwrap();
+        assert_eq!(attempts.get(), 1);
+
+        now.set(started + Duration::from_secs(8));
+        schedule.update(Some(id), || now.get(), fetch).unwrap();
+        assert_eq!(window(cache.path(), id, 1500)["text"], "recovered captions");
+
+        now.set(started + Duration::from_secs(90));
+        schedule.update(Some(id), || now.get(), fetch).unwrap();
+        assert_eq!(attempts.get(), 2);
+    }
+
+    #[test]
+    fn missing_tracks_exhaust_the_retry_budget_until_selection_changes() {
+        let started = Instant::now();
+        let mut schedule = PrefetchSchedule::default();
+        let mut attempted_at = Vec::new();
+        for second in 0..=180 {
+            schedule
+                .update(
+                    Some("abcdefghijk"),
+                    || started + Duration::from_secs(second),
+                    |_| {
+                        attempted_at.push(second);
+                        Ok(PrefetchOutcome::Missing)
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(attempted_at, [0, 5, 20, 65]);
+
+        schedule
+            .update(None, Instant::now, |_| panic!("no selected video"))
+            .unwrap();
+        schedule
+            .update(Some("abcdefghijk"), Instant::now, |_| {
+                attempted_at.push(181);
+                Ok(PrefetchOutcome::Ready)
+            })
+            .unwrap();
+        assert_eq!(attempted_at.last(), Some(&181));
+    }
 
     #[test]
     fn playback_window_uses_overlapping_cues_and_excludes_future_cues() {
