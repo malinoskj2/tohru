@@ -9,6 +9,7 @@ new headless Claude session with read-only tools, so nothing the author knows re
 import argparse
 import datetime
 import json
+import os
 from pathlib import Path
 import random
 import re
@@ -79,19 +80,22 @@ def main():
         shutil.copy(args.reference, blind / "reference-art.png")
     # A fresh scratch folder per run: frames left by an earlier run would read as extra frames of this one.
     scratch = Path("/tmp") / f"blind-review-{stamp}-{rng.randrange(1 << 30):x}"
-    if scratch.exists():
-        shutil.rmtree(scratch)
-    scratch.mkdir(parents=True)
     prompt = PROMPT.replace("{scratch}", str(scratch))
     (blind / "PROMPT.md").write_text(prompt)
     (out / "key.json").write_text(json.dumps(key, indent=1))
     if args.dry_run:
         print(json.dumps({"blind": str(blind), "key": str(out / "key.json")}))
         return
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
+    env = os.environ.copy()
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        env.pop(name, None)
     proc = subprocess.run(["claude", "-p", prompt, "--model", args.model, "--output-format", "text",
                            "--allowedTools", "Read,Glob,Bash(ffmpeg:*),Bash(ls:*),Bash(mkdir:*)",
                            "--disallowedTools", "Edit,Write,Agent,WebFetch,WebSearch"],
-                          cwd=blind, capture_output=True, text=True, timeout=3600)
+                          cwd=blind, env=env, capture_output=True, text=True, timeout=3600)
     shutil.rmtree(scratch, ignore_errors=True)
     (out / "review.md").write_text(proc.stdout + ("\n\nSTDERR:\n" + proc.stderr if proc.stderr.strip() else ""))
     found = None
