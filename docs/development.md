@@ -25,6 +25,18 @@ The settings window is started on demand rather than by a unit, so in a real ses
 
 Lock-screen scenes are read each time the locker starts. While `tohru dev` runs, a locker started by the systemd user manager's environment (hypridle as a user service, for example) uses the checkout too.
 
+## Component screenshots
+
+`tools/component-shots.sh` photographs every user-facing component on a private compositor (Hyprland nested in a headless sway, using the desktop's `look.lua` when `/run/host-hypr` holds one, or plain sway with `--compositor sway`) with fake data (network, Bluetooth, media, tray, chats and notifications), and never touches the running desktop. It writes one PNG per component, named after it, plus `all.png`, a labelled contact sheet, and `manifest.json`:
+
+```sh
+tools/component-shots.sh                               # everything, into .tmp/component-shots/<timestamp>/
+tools/component-shots.sh --only panel-,osd --out /tmp/shots
+tools/component-shots.sh --list                        # component names, groups and descriptions
+```
+
+`--only` takes comma-separated name fragments. The script builds the package and runtime from the checkout and runs under `gpu-run` unless a GPU lease is already held. It needs `node`, `sway`, `swaybg`, `grim`, `magick`, `dbus-daemon` and `python3` (for the polkit test stand-in) on `PATH`, and exits non-zero naming every component it could not capture.
+
 ## A local runtime
 
 Changes to the Pleamar patches or bindings need a runtime build:

@@ -2,3 +2,4 @@ target/
 /docs/reference/
 __pycache__/
 /.tmp/
+node_modules/

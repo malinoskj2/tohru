@@ -1,0 +1,12 @@
+{
+  "name": "tohru-component-shots",
+  "private": true,
+  "type": "module",
+  "description": "Development tool: screenshots of every Tohru component on an owned headless display",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "dbus-next": "0.10.2"
+  }
+}
