@@ -36,6 +36,7 @@ await withSignals(async () => {
 `;
 for (const phase of ["startup", "isolated"]) {
   test(`signal during ${phase} reaps every scope and stops further launches`, { timeout: 15_000 }, async () => {
+    await mkdir(join(root, ".tmp"), { recursive: true });
     const temp = await mkdtemp(join(root, ".tmp", "cancel-test-"));
     const bin = join(temp, "bin");
     await mkdir(bin);
