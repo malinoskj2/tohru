@@ -132,8 +132,7 @@ function mpris(bus: Bus, art: string) {
   }));
 }
 
-export async function startSystemFakes(address: string) {
-  const bus = connect(address);
+export async function startSystemFakes(bus: Bus) {
   networkManager(bus);
   bluez(bus);
   await bus.requestName(NM, 4);
@@ -141,8 +140,7 @@ export async function startSystemFakes(address: string) {
   return bus;
 }
 
-export async function startSessionFakes(address: string, art: string) {
-  const bus = connect(address);
+export async function startSessionFakes(bus: Bus, art: string) {
   mpris(bus, art);
   await bus.requestName("org.mpris.MediaPlayer2.tidepool", 4);
   return bus;
@@ -159,10 +157,10 @@ function menuEntry(id: number, label: string): [number, Record<string, InstanceT
                     : { type: new Variant("s", "separator") }, []];
 }
 
-export async function startTray(address: string) {
+export async function startTray(openBus: () => Bus) {
   const buses: Bus[] = [];
   for (const [n, [id, title, icon]] of TRAY.entries()) {
-    const bus = connect(address);
+    const bus = openBus();
     buses.push(bus);
     bus.export("/StatusNotifierItem", iface("org.kde.StatusNotifierItem", {
       props: { Category: ["s", "ApplicationStatus"], Id: ["s", id], Title: ["s", title],

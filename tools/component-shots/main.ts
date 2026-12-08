@@ -1,14 +1,14 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { connect, notify, startSessionFakes, startSystemFakes, startTray } from "./fakes.ts";
 import { COMPONENTS, type Component } from "./components.ts";
 
+import { Processes, interruptible, run, signal, sleep, withSignals } from "./lifecycle.ts";
 import { gallery } from "./gallery.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -31,19 +31,7 @@ const { values: args } = parseArgs({
   },
 });
 
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-type Result = { code: number; stdout: string; stderr: string };
 type Box = { x: number; y: number; w: number; h: number };
-
-function run(argv: string[], env: NodeJS.ProcessEnv, timeout = 20_000): Promise<Result> {
-  return new Promise((done) => {
-    execFile(argv[0], argv.slice(1), { env, timeout, maxBuffer: 16 << 20 }, (error, stdout, stderr) => {
-      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-      done({ code, stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
 
 async function must(argv: string[], env: NodeJS.ProcessEnv, timeout?: number) {
   const result = await run(argv, env, timeout);
@@ -54,38 +42,12 @@ async function must(argv: string[], env: NodeJS.ProcessEnv, timeout?: number) {
 async function until<T>(label: string, check: () => Promise<T | undefined | null | false>, timeout = 30_000): Promise<T> {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
+    signal.throwIfAborted();
     const value = await check();
     if (value) return value;
     await sleep(250);
   }
   throw new Error("timed out waiting for " + label);
-}
-
-export class Processes {
-  private list: { name: string; child: ChildProcess }[] = [];
-  private logs: string;
-  constructor(logs: string) { this.logs = logs; }
-
-  start(name: string, argv: string[], env: NodeJS.ProcessEnv) {
-    const log = openSync(join(this.logs, `${name}.log`), "a");
-    const child = spawn(argv[0], argv.slice(1), { env, detached: true, stdio: ["ignore", log, log] });
-    child.on("error", () => {});
-    this.list.push({ name, child });
-    return child;
-  }
-
-  alive(name: string) {
-    return this.list.some(({ name: n, child }) => n === name && child.exitCode === null && child.signalCode === null);
-  }
-
-  async stop(name?: string) {
-    const targets = this.list.filter((p) => !name || p.name === name).reverse();
-    if (!targets.length) return;
-    for (const { child } of targets) try { process.kill(-child.pid!, "SIGTERM"); } catch {}
-    await sleep(1200);
-    for (const { child } of targets) try { process.kill(-child.pid!, "SIGKILL"); } catch {}
-    this.list = this.list.filter((p) => !targets.includes(p));
-  }
 }
 
 export class Session {
@@ -121,7 +83,7 @@ export class Session {
 
   say = (role: string, ...requests: string[]) => run([this.runtime, "--say", role, ...requests], this.env);
   tohru = (...argv: string[]) => run([join(this.pkg, "bin/tohru"), ...argv], this.env);
-  notify = (app: string, summary: string, body: string, urgency = 1, icon = "") => notify(this.bus, app, summary, body, urgency, icon);
+  notify = (app: string, summary: string, body: string, urgency = 1, icon = "") => interruptible(notify(this.bus, app, summary, body, urgency, icon));
 
   private baseEnv(runDir: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
@@ -240,10 +202,15 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   async start() {
     await this.daemon("session-bus", this.env.DBUS_SESSION_BUS_ADDRESS!, "session");
     await this.daemon("system-bus", this.env.DBUS_SYSTEM_BUS_ADDRESS!, "system");
-    const system = await startSystemFakes(this.env.DBUS_SYSTEM_BUS_ADDRESS!);
-    const media = await startSessionFakes(this.env.DBUS_SESSION_BUS_ADDRESS!, join(this.home, "cover.png"));
-    this.bus = connect(this.env.DBUS_SESSION_BUS_ADDRESS!);
-    this.closers.push(() => system.disconnect(), () => media.disconnect(), () => this.bus.disconnect());
+    const ownBus = (address: string) => {
+      signal.throwIfAborted();
+      const bus = connect(address);
+      this.closers.push(() => bus.disconnect());
+      return bus;
+    };
+    await interruptible(startSystemFakes(ownBus(this.env.DBUS_SYSTEM_BUS_ADDRESS!)));
+    await interruptible(startSessionFakes(ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!), join(this.home, "cover.png")));
+    this.bus = ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!);
     this.env = await this.compositor(this.procs, this.env, "compositor", this.kind);
     await must([join(this.pkg, "bin/tohru-assistant"), "import", join(this.scratch, "chats.json"), "--replace", "--yes"], this.env);
     await this.workspaceWindows();
@@ -257,8 +224,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       return status.code === 0 && status.stdout.trim().startsWith("{");
     }, 60_000);
     if (this.audio) await this.streams();
-    const tray = await until("the tray watcher", () => startTray(this.env.DBUS_SESSION_BUS_ADDRESS!).catch(() => undefined), 30_000);
-    this.closers.push(() => tray.forEach((bus) => bus.disconnect()));
+    await until("the tray watcher", () => interruptible(startTray(() => ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!))).catch(() => undefined), 30_000);
     await this.setWallpaper("dusk-harbor");
   }
 
@@ -324,7 +290,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   // A short-lived compositor of its own, for scenes that take over the whole session.
   async isolated<T>(name: string, kind: string, body: (env: NodeJS.ProcessEnv, procs: Processes, root: string) => Promise<T>) {
     // Hyprland appends its instance signature to XDG_RUNTIME_DIR for its Unix sockets.
-    const root = await mkdtemp(join(tmpdir(), "tc-"));
+    const root = mkdtempSync(join(tmpdir(), "tc-"));
     const procs = new Processes(this.logs);
     try {
       const env = await this.compositor(procs, { ...this.baseEnv(this.runDir(join(root, "run"))),
@@ -443,7 +409,7 @@ function chats(ids: Map<string, string>) {
                         created: now - 400, updated: now - 400, confidence: 0.9 }] };
 }
 
-async function contactSheet(out: string, shots: { component: Component; file: string }[]) {
+export async function contactSheet(out: string, shots: { component: Component; file: string }[]) {
   const fonts = (await run(["magick", "-list", "font"], process.env)).stdout.match(/glyphs: (\S+\.ttf)/g)?.map((m) => m.slice(8)) ?? [];
   const font = fonts.find((f) => /DejaVuSans\.ttf$|NotoSans-Regular\.ttf$/.test(f)) ?? fonts[0];
   const tiles = shots.flatMap(({ component, file }) => ["-label", component.name, file]);
@@ -464,18 +430,10 @@ async function main() {
   const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
   mkdirSync(out, { recursive: true });
   await mkdir(join(ROOT, ".tmp"), { recursive: true });
+  signal.throwIfAborted();
   const s = new Session(resolve(args.package), resolve(args.runtime), args.icons && resolve(args.icons));
   const done: { component: Component; file: string }[] = [];
   const failed: { name: string; reason: string }[] = [];
-  let stopping = false;
-  const interrupt = async () => {
-    if (stopping) return;
-    stopping = true;
-    await s.stop();
-    process.exit(130);
-  };
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
   try {
     await s.prepare();
     await s.start();
@@ -497,9 +455,10 @@ async function main() {
           if (!existsSync(file)) throw new Error("no image was written");
           reason = "";
         } catch (error) {
+          signal.throwIfAborted();
           reason = error instanceof Error ? error.message : String(error);
         } finally {
-          await component.after?.(s).catch(() => {});
+          if (!signal.aborted) await component.after?.(s).catch(() => {});
         }
         if (!reason) break;
       }
@@ -512,6 +471,7 @@ async function main() {
       }
     }
   } catch (error) {
+    signal.throwIfAborted();
     const reason = "the session failed: " + (error instanceof Error ? error.message : String(error));
     console.error(reason);
     for (const c of selected)
@@ -537,7 +497,7 @@ async function main() {
   }
 }
 
-main().catch((error) => {
+if (import.meta.main) withSignals(main).catch((error) => {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 2;
 });

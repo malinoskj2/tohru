@@ -1,6 +1,7 @@
 import { connect as socket } from "node:net";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { sleep } from "./lifecycle.ts";
 import type { Session } from "./main.ts";
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -18,9 +19,8 @@ export type Component = {
 };
 
 const ROOT = resolve(import.meta.dirname, "../..");
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
 const BAR = { x: 0, y: 0, w: 1920, h: 44 };
-const BAR_RIGHT = { x: 1160, y: 0, w: 760, h: 44 };
 const DRAGON = { x: 1480, y: 760, w: 440, h: 320 };
 const SOURDOUGH = "Sourdough starter schedule";
 
@@ -189,10 +189,12 @@ const C = (name: string, group: string, description: string, run: Component["run
 export const COMPONENTS: Component[] = [
   C("desktop", "Desktop", "The whole desktop: bar, rounded screen corners and wallpaper.", async () => {}, { crop: "full" }),
   C("bar", "Desktop", "The top bar: workspaces, clock, tray, status icons and the assistant button.", async () => {}, { crop: BAR }),
-  C("bar-assistant-streaming", "Desktop", "The bar's assistant button while a reply streams in.",
-    (s) => s.say("tohru", "fact ai_streaming true", "fact ai_stream_slot 0").then(() => sleep(1200)), { crop: BAR_RIGHT }),
-  C("bar-assistant-ready", "Desktop", "The bar's assistant button with a reply waiting and the microphone listening.",
-    (s) => s.say("tohru", "fact ai_ready true", "fact ai_ready_slot 0", "fact ai_listening true").then(() => sleep(1200)), { crop: BAR_RIGHT }),
+  C("bar-assistant-ready", "Desktop", "The unread mark on the assistant button after an alert.", async (s) => {
+    const result = await s.tohru("assistant", "alert", "--chat", s.chatId(SOURDOUGH), "--title", "Tohru", "Your starter is ready.");
+    if (result.code !== 0) throw new Error(result.stderr);
+    await s.until("unread assistant mark", async () =>
+      (await s.say("tohru", "get ai_ready")).stdout.trim() === "true");
+  }, { crop: { x: 1460, y: 0, w: 175, h: 44 } }),
   C("screen-corner", "Desktop", "A rounded screen corner drawn over the wallpaper.", async () => {}, { crop: { x: 0, y: 920, w: 240, h: 160 } }),
 
   C("panel-sound", "Panels", "Sound: output volume, devices and per-app streams.", (s) => panel(s, "sound")),
@@ -208,12 +210,12 @@ export const COMPONENTS: Component[] = [
   C("panel-bluetooth-unfolded", "Panels", "Bluetooth, unfolded to paired and nearby devices.", (s) => panel(s, "bluetooth", "bluetooth_fold_toggle")),
   C("panel-wallpaper", "Panels", "Wallpaper: the current wallpaper and quick picks.", (s) => panel(s, "wallpaper")),
   C("panel-wallpaper-library", "Panels", "Wallpaper, unfolded to the whole library.", (s) => panel(s, "wallpaper", "wall_fold_toggle")),
-  C("panel-about", "Panels", "About: the system at a glance.", (s) => panel(s, "about")),
-  C("panel-info", "Panels", "System info: overview.", (s) => panel(s, "info", "info_unfold")),
-  C("panel-info-displays", "Panels", "System info: displays.", (s) => panel(s, "info", "info_unfold", "info_page 1")),
-  C("panel-info-storage", "Panels", "System info: storage.", (s) => panel(s, "info", "info_unfold", "info_page 4")),
-  C("panel-info-platform", "Panels", "System info: platform and software.", (s) => panel(s, "info", "info_unfold", "info_page 5")),
-  C("panel-info-power", "Panels", "System info: power.", (s) => panel(s, "info", "info_unfold", "info_page 6")),
+  C("panel-about", "Panels", "About in the sandbox. System identity, startup disk and configuration are unavailable.", (s) => panel(s, "about")),
+  C("panel-info", "Panels", "System information with partial hardware and OS data from the sandbox.", (s) => panel(s, "info", "info_unfold")),
+  C("panel-info-displays", "Panels", "Displays with no outputs reported by the sandbox.", (s) => panel(s, "info", "info_unfold", "info_page 1")),
+  C("panel-info-storage", "Panels", "Storage devices reported by the sandbox, with partial device metadata.", (s) => panel(s, "info", "info_unfold", "info_page 4")),
+  C("panel-info-platform", "Panels", "Platform in the sandbox, with kernel information and no OS version.", (s) => panel(s, "info", "info_unfold", "info_page 5")),
+  C("panel-info-power", "Panels", "Power with no battery reported by the sandbox.", (s) => panel(s, "info", "info_unfold", "info_page 6")),
   C("panel-tray", "Panels", "The tray panel with every status icon.", (s) => panel(s, "tray")),
   C("tray-menu", "Panels", "A tray app's menu.", (s) => s.say("tohru", "emit tray_menu_open 0").then(() => sleep(2000))),
 
@@ -284,7 +286,7 @@ export const COMPONENTS: Component[] = [
 
   ...([["sound", []], ["calendar", []], ["network", ["network_open_view 0"]], ["media", []], ["bluetooth", ["bluetooth_fold_toggle"]],
        ["wallpaper", []], ["info", ["info_unfold"]], ["tray", []]] as [string, string[]][]).map(([name, events]) =>
-    C(`light-panel-${name}`, "Light glass", `The ${name} panel over a bright wallpaper, in light glass.`, (s) => panel(s, name, ...events), { phase: "light" })),
+    C(`light-panel-${name}`, "Light glass", name === "info" ? "System information in light glass with partial sandbox data." : `The ${name} panel over a bright wallpaper, in light glass.`, (s) => panel(s, name, ...events), { phase: "light" })),
   C("light-desktop", "Light glass", "The desktop over a bright wallpaper.", async () => {}, { phase: "light", crop: "full" }),
   C("light-toasts", "Light glass", "Toasts in light glass.", toasts, { phase: "light", after: clearNotifications }),
   C("light-notification-centre", "Light glass", "The notification centre in light glass.",
