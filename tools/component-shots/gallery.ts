@@ -9,11 +9,11 @@ export function gallery(
   components: readonly Pick<Component, "name" | "group" | "description">[],
   failures: readonly { name: string; reason: string }[],
   hasGrid: boolean,
-) {
+): string {
   const groups = Map.groupBy(components, (component) => component.group);
   const sections = Array.from(groups, ([group, members]) => {
     const cards = members.map(({ name, description }) => {
-      const file = encodeURIComponent(name) + ".png";
+      const file = `${encodeURIComponent(name)}.png`;
       return `<figure><a href="${file}"><img src="${file}" loading="lazy" alt="${escapeHtml(name)} at full size"></a>
 <figcaption><strong>${escapeHtml(name)}</strong><br>${escapeHtml(description)}</figcaption></figure>`;
     });

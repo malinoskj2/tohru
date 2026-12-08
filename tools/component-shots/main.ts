@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createServer, type Server } from "node:net";
 import { randomBytes } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -323,7 +324,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   // A short-lived compositor of its own, for scenes that take over the whole session.
   async isolated<T>(name: string, kind: string, body: (env: NodeJS.ProcessEnv, procs: Processes, root: string) => Promise<T>) {
     // Hyprland appends its instance signature to XDG_RUNTIME_DIR for its Unix sockets.
-    const root = mkdtempSync(join(tmpdir(), "tc-"));
+    const root = await mkdtemp(join(tmpdir(), "tc-"));
     const procs = new Processes(this.logs);
     try {
       const env = await this.compositor(procs, { ...this.baseEnv(this.runDir(join(root, "run"))),
@@ -333,7 +334,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       return await body(env, procs, root);
     } finally {
       await procs.stop();
-      rmSync(root, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   }
 
@@ -367,8 +368,8 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     rmSync(this.env.TOHRU_SCREENS_DIR ?? join(this.scratch, "screens"), { recursive: true, force: true });
     if (args.keep) console.log("kept scratch " + this.scratch);
     else {
-      rmSync(this.scratch, { recursive: true, force: true });
-      rmSync(this.images, { recursive: true, force: true });
+      await rm(this.scratch, { recursive: true, force: true });
+      await rm(this.images, { recursive: true, force: true });
     }
   }
 }
@@ -462,7 +463,7 @@ async function main() {
   if (!selected.length) throw new Error(`no component matches --only ${args.only}; --list shows them`);
   const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
   mkdirSync(out, { recursive: true });
-  mkdirSync(join(ROOT, ".tmp"), { recursive: true });
+  await mkdir(join(ROOT, ".tmp"), { recursive: true });
   const s = new Session(resolve(args.package), resolve(args.runtime), args.icons && resolve(args.icons));
   const done: { component: Component; file: string }[] = [];
   const failed: { name: string; reason: string }[] = [];
@@ -526,7 +527,7 @@ async function main() {
     failed,
   }, null, 1) + "\n");
   const hasGrid = done.length > 0 && !failed.some((failure) => failure.name === "all.png");
-  writeFileSync(join(out, "index.html"), gallery(done.map(({ component }) => component), failed, hasGrid));
+  await writeFile(join(out, "index.html"), gallery(done.map(({ component }) => component), failed, hasGrid));
   console.log(`\n${done.length} captured in ${out}` + (hasGrid ? `\ncontact sheet: ${join(out, "all.png")}` : ""));
   if (failed.length) {
     const lines = new Map<string, string[]>();
