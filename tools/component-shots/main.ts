@@ -322,7 +322,8 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
 
   // A short-lived compositor of its own, for scenes that take over the whole session.
   async isolated<T>(name: string, kind: string, body: (env: NodeJS.ProcessEnv, procs: Processes, root: string) => Promise<T>) {
-    const root = join(this.scratch, name);
+    // Hyprland appends its instance signature to XDG_RUNTIME_DIR for its Unix sockets.
+    const root = mkdtempSync(join(tmpdir(), "tc-"));
     const procs = new Processes(this.logs);
     try {
       const env = await this.compositor(procs, { ...this.baseEnv(this.runDir(join(root, "run"))),
@@ -332,6 +333,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       return await body(env, procs, root);
     } finally {
       await procs.stop();
+      rmSync(root, { recursive: true, force: true });
     }
   }
 
