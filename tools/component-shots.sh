@@ -23,7 +23,7 @@ if [[ ! -d $tool/node_modules ]]; then
 fi
 
 cmd=(node "$tool/main.ts" --package "$links/result" --runtime "$links/result-1/bin/pleamar" --icons "$links/papirus/share" "$@")
-if [[ -n ${GPU_LEASE_ID:-} ]] || ! command -v gpu-run >/dev/null; then
+if [[ -n ${GPU_LEASE_ID:-} ]]; then
     exec "${cmd[@]}"
 fi
 exec gpu-run --vram 6GiB --name "Tohru component screenshots" -- "${cmd[@]}"

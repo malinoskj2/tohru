@@ -8,6 +8,8 @@ import { parseArgs } from "node:util";
 import { connect, notify, startSessionFakes, startSystemFakes, startTray } from "./fakes.ts";
 import { COMPONENTS, type Component } from "./components.ts";
 
+import { gallery } from "./gallery.ts";
+
 const ROOT = resolve(import.meta.dirname, "../..");
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -91,7 +93,8 @@ export class Session {
   logs = join(this.scratch, "logs");
   procs: Processes;
   env: NodeJS.ProcessEnv = {};
-  baseline = join(this.scratch, "baseline.png");
+  images = mkdtempSync(join(ROOT, ".tmp", "component-images-"));
+  baseline = join(this.images, "baseline.png");
   chats = new Map<string, string>();
   audio = false;
   kind = args.compositor ?? (process.env.PATH?.split(":").some((dir) => existsSync(join(dir, "Hyprland"))) ? "hyprland" : "sway");
@@ -155,7 +158,7 @@ export class Session {
     }
     this.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=" + join(runDir, "bus");
     this.env.DBUS_SYSTEM_BUS_ADDRESS = "unix:path=" + join(runDir, "system-bus");
-    this.env.TOHRU_SCREENS_DIR = join("/dev/shm", basename(this.scratch) + "-screens");
+    this.env.TOHRU_SCREENS_DIR = join(this.images, "screens");
     writeFileSync(join(this.scratch, "config/tohru/config.toml"),
       '[assistant]\nvoice = false\nprovider = "claude"\n[assistant.discord]\nenabled = false\n[polkit]\nagent = false\n' +
       "[appearance]\ncorners = true\n[bar]\nmooncoil = false\n[wallpaper]\nenabled = true\n");
@@ -301,7 +304,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   }
 
   async capture(component: Component, file: string) {
-    const raw = join(this.scratch, "shots", `${component.name}.png`);
+    const raw = join(this.images, `${component.name}.png`);
     await this.grab(this.env, raw);
     const crop = component.crop ?? "diff";
     if (crop === "full") return copyFileSync(raw, file);
@@ -361,7 +364,10 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     for (const close of this.closers) try { close(); } catch {}
     rmSync(this.env.TOHRU_SCREENS_DIR ?? join(this.scratch, "screens"), { recursive: true, force: true });
     if (args.keep) console.log("kept scratch " + this.scratch);
-    else rmSync(this.scratch, { recursive: true, force: true });
+    else {
+      rmSync(this.scratch, { recursive: true, force: true });
+      rmSync(this.images, { recursive: true, force: true });
+    }
   }
 }
 
@@ -454,6 +460,7 @@ async function main() {
   if (!selected.length) throw new Error(`no component matches --only ${args.only}; --list shows them`);
   const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
   mkdirSync(out, { recursive: true });
+  mkdirSync(join(ROOT, ".tmp"), { recursive: true });
   const s = new Session(resolve(args.package), resolve(args.runtime), args.icons && resolve(args.icons));
   const done: { component: Component; file: string }[] = [];
   const failed: { name: string; reason: string }[] = [];
@@ -516,7 +523,9 @@ async function main() {
     components: done.map(({ component, file }) => ({ name: component.name, group: component.group, description: component.description, file: basename(file) })),
     failed,
   }, null, 1) + "\n");
-  console.log(`\n${done.length} captured in ${out}` + (done.length ? `\ncontact sheet: ${join(out, "all.png")}` : ""));
+  const hasGrid = done.length > 0 && !failed.some((failure) => failure.name === "all.png");
+  writeFileSync(join(out, "index.html"), gallery(done.map(({ component }) => component), failed, hasGrid));
+  console.log(`\n${done.length} captured in ${out}` + (hasGrid ? `\ncontact sheet: ${join(out, "all.png")}` : ""));
   if (failed.length) {
     const lines = new Map<string, string[]>();
     for (const f of failed) lines.set(f.reason, [...(lines.get(f.reason) ?? []), f.name]);

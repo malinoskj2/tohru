@@ -27,11 +27,11 @@ Lock-screen scenes are read each time the locker starts. While `tohru dev` runs,
 
 ## Component screenshots
 
-`tools/component-shots.sh` photographs every user-facing component on a private compositor (Hyprland nested in a headless sway, using the desktop's `look.lua` when `/run/host-hypr` holds one, or plain sway with `--compositor sway`) with fake data (network, Bluetooth, media, tray, chats and notifications), and never touches the running desktop. It writes one PNG per component, named after it, plus `all.png`, a labelled contact sheet, and `manifest.json`:
+`tools/component-shots.sh` photographs every user-facing component on a private compositor (Hyprland nested in a headless sway, using the desktop's `look.lua` when `/run/host-hypr` holds one, or plain sway with `--compositor sway`) with fake data (network, Bluetooth, media, tray, chats and notifications), and never touches the running desktop. It writes one PNG per component, named after it, plus `all.png`, a labelled contact sheet, a browsable `index.html` gallery and `manifest.json`:
 
 ```sh
 tools/component-shots.sh                               # everything, into .tmp/component-shots/<timestamp>/
-tools/component-shots.sh --only panel-,osd --out /tmp/shots
+tools/component-shots.sh --only panel-,osd --out .tmp/selected-shots
 tools/component-shots.sh --list                        # component names, groups and descriptions
 ```
 
