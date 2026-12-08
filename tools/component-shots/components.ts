@@ -194,7 +194,9 @@ export const COMPONENTS: Component[] = [
     if (result.code !== 0) throw new Error(result.stderr);
     await s.until("unread assistant mark", async () =>
       (await s.say("tohru", "get ai_ready")).stdout.trim() === "true");
-  }, { crop: { x: 1460, y: 0, w: 175, h: 44 } }),
+    // Give the bar a frame to paint the mark after the controller acknowledges it.
+    await sleep(800);
+  }, { crop: { x: 1460, y: 0, w: 175, h: 44 }, after: clearNotifications }),
   C("screen-corner", "Desktop", "A rounded screen corner drawn over the wallpaper.", async () => {}, { crop: { x: 0, y: 920, w: 240, h: 160 } }),
 
   C("panel-sound", "Panels", "Sound: output volume, devices and per-app streams.", (s) => panel(s, "sound")),
@@ -272,7 +274,7 @@ export const COMPONENTS: Component[] = [
     { after: (s) => s.say("tohru-launcher", "text launcher_query ") }),
 
   ...["bar", "appearance", "system", "shortcuts", "assistant"].map((page, i) =>
-    C(`settings-${page}`, "Settings", `Settings: the ${page} page.`, (s) => settings(s, i + 1), { after: closeSettings })),
+    C(`settings-${page}`, "Settings", page === "appearance" ? "Appearance settings. The always-visible corner size field overlaps the rows below it." : `Settings: the ${page} page.`, (s) => settings(s, i + 1), { after: closeSettings })),
 
   C("session-menu", "Session", "The session menu: lock, log out, suspend, restart and shut down (never pressed here).",
     (s) => s.tohru("session", "open").then(() => sleep(2500))),
