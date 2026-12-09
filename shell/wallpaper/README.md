@@ -15,9 +15,10 @@ start its generated user service; see [standalone setup](../../docs/standalone.m
 | `thumbs FILE...` | Existing FFmpeg 320×200 and 64×40 preview cache, one JSON line per file |
 | `snapshot OUTPUT` | Current owned file/frame for the meniscus |
 | `load OUTPUT FILE [SECONDS]` | Nonpersistent preview; revert restores prior file/pause/position |
-| `apply OUTPUT FILE` | Apply successfully, then atomically persist assignment |
+| `apply OUTPUT FILE [SECONDS]` | Apply and persist the assignment under the assignments lock |
+| `apply-missing OUTPUT FILE` | Under the same lock, apply and persist only if OUTPUT has no playable assignment; otherwise `{"ok": true, "skipped": true}` |
 | `pause OUTPUT yes\|no`, `seek OUTPUT SECONDS` | Owned IPC playback controls |
-| `stop OUTPUT` | Stop only that owned child and clear assignment |
+| `stop OUTPUT` | Stop only that owned child and clear assignment, under the lock |
 
 Default library: `~/Pictures/Wallpapers`. State:
 `$XDG_STATE_HOME/tohru/wallpaper/assignments.json`. Cache:
@@ -28,7 +29,9 @@ monitor query, personal scripts, service names or home-directory links are used.
 
 `tohru-wallpaper` owns process/socket policy and atomic state;
 `tohru-wallpaper-media` preserves the original thumbnail/snapshot pipeline.
-A wallpaper not already owned by Tohru is never killed or adopted. Hotplug polling
+A wallpaper not already owned by Tohru is never killed or adopted. Every writer
+takes `assignments.json.lock` and holds it across playback and the write, so
+the file and playback never disagree. Hotplug polling rereads the file and
 restores assignments; temporary discovery failure preserves currently running
 children. Shutdown terminates/reaps owned children and removes their sockets.
 Tests distinguish local child/socket lifecycle from unperformed live mpvpaper

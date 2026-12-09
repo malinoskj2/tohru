@@ -21,7 +21,7 @@ new packages on `PATH`) up to date. What is still open is unchecked below.
 | Lock boundary patch (0002) and Tohru's lock screen (row 23) | Back in Tohru as `tohru-lock` (patches 0026–0028, ten styles) | Started through `loginctl lock-session` and hypridle's `lock_cmd`; hyprlock stays on hosts without Tohru |
 | Settings window lifecycle patch (0003) | Remove; Settings becomes its own process | `pleamar --scene` per open, like any Pleamar window app |
 | Still-image wallpaper (row 26) | Remove from Tohru | Plain Hyprland configuration (no effects plugin) |
-| Video wallpaper (row 26) | Remove from Tohru | mpvpaper, through the existing `~/nix` wallpaper units |
+| Video wallpaper (row 26) | Back in Tohru as the wallpaper owner (`wallpaper.enabled`, component `wallpaper`) | mpvpaper, supervised by `tohru-wallpaper serve`; `~/nix` sets the directory, assignments, executable and options |
 | Idle (row 24) | Remove from Tohru | hypridle, configured in `~/nix` |
 | Polkit agent (row 25) | Removed, then brought back as an opt-in agent (`polkit.agent`, off by default) | hyprpolkitagent until `~/nix` switches; see [Polkit agent](#polkit-agent) |
 | Region screenshot (row 28) | Remove from Tohru | grimblast (hyprwm/contrib): `grimblast --notify --freeze copysave area` |
@@ -146,7 +146,8 @@ Remove j2bar:
 - [x] `hosts/home/configuration.nix`, `hosts/mac-vm/configuration.nix`: swap the
       import. Keep NetworkManager enabled; Tohru's network service also uses it.
 - [x] `users/jesse/hyprland-desktop/j2bar.nix`: drop `J2BAR_BIN` and the plugin
-      package; keep the `.wallpapers/video` link for mpvpaper.
+      package. The `.wallpapers/video` link is no longer needed; `~/nix` sets
+      `wallpaper.directory` instead.
 - [x] `users/jesse/hyprland-desktop/hyprland/default.nix`: replace `nix.j2bar`
       and `nix.j2barPlugin` with the Tohru CLI and
       `${programs.tohru.hyprlandPlugin.package}/lib/libtohru-hyprland.so`.
@@ -166,34 +167,24 @@ Wallpaper:
       mechanism (hyprpaper launched from Hyprland config, or whatever the pinned
       Hyprland offers natively) and per-monitor assignment. Not needed: both
       monitors play videos, and Hyprland's own background is black.
-- [x] Video: enable `wallpaper.launcher.enable` (`users/jesse/hyprland-desktop/wallpaper.nix`),
-      which runs mpvpaper per output through `wallpaper-outputs` and `wallpaper@`.
+- [x] Video: on home, Tohru's wallpaper owner (`wallpaper.enabled`, component
+      `wallpaper`) plays the videos with mpvpaper. `~/nix` sets
+      `wallpaper.directory`, `wallpaper.assignments`, `wallpaper.executable` and
+      `wallpaper.options`, seeds monitors without a playable assignment with
+      `wallpaper-randomize --missing` (through `tohru-wallpaper apply-missing`)
+      and pauses through `tohru-wallpaper pause`.
 - [x] `pkgs/wallpaper-autopause`: it reads `j2bar msg status | .locked` to pause
       behind the lock screen. Point it at hyprlock's state (`pidof hyprlock`,
       or logind's `LockedHint`). It reads `LockedHint`, which `session-lock`
       (hyprlock's wrapper in `~/nix`) sets and clears.
 - [x] `pkgs/wallpaper-select`: it uses `j2bar dmenu`, which is dropped. Replace
       the picker (e.g. a small Tohru launcher mode, fuzzel/rofi) or drop the script.
-      Dropped; nothing bound it. The bar's wallpaper popup (`shell/wallpaper/`)
-      now does its job through `tohru-wallpaper`, with the same state file and IPC.
-- [ ] Optional: keep a chosen wallpaper across logins. `wallpaper-outputs`
-      randomizes every output when the session starts, so a choice made in the
-      popup lasts until the next login, as one made with `wallpaper-select` did.
-      To keep it, randomize only outputs without a playable assignment. In
-      `pkgs/wallpaper-outputs/wallpaper-outputs.sh`, `follow_monitors`, replace
-      `wallpaper-randomize "${monitors[@]}"` with:
-
-      ```bash
-      local -a unassigned=()
-      local state="${XDG_STATE_HOME:-$HOME/.local/state}/wallpaper/assignments.json" path
-      for monitor in "${monitors[@]}"; do
-        path="$(jq -r --arg m "$monitor" '.assignments[$m] // empty' "$state" 2>/dev/null)"
-        [[ -n "$path" && -f "$path" ]] || unassigned+=("$monitor")
-      done
-      ((${#unassigned[@]} == 0)) || wallpaper-randomize "${unassigned[@]}"
-      ```
-
-      `jq` is already in that package's runtime inputs. The popup's Randomize All
+      Dropped; nothing bound it. The bar's wallpaper panel (`shell/wallpaper/`)
+      does its job through `tohru-wallpaper`.
+- [x] Keep a chosen wallpaper across logins. The owner persists assignments and
+      restores them at login; `wallpaper-randomize --missing` only seeds monitors
+      without a playable assignment, through `tohru-wallpaper apply-missing`,
+      which never overwrites a choice made in the panel. The panel's Randomize All
       still gives a fresh set on demand.
 - [x] `pkgs/wallpaper-randomize`: check for j2bar references.
 

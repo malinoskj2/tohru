@@ -17,8 +17,7 @@ use crate::{probe, pyjson, shell, wayland};
 pub const VIDEO: [&str; 5] = ["mp4", "webm", "mkv", "mov", "gif"];
 pub const STILL: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 pub const CONTROL: &str = "control.sock";
-const USAGE: &str =
-    "usage: tohru-wallpaper serve|scan|status|apply|load|pause|seek|stop|thumbs|snapshot";
+const USAGE: &str = "usage: tohru-wallpaper serve|scan|status|apply|apply-missing|load|pause|seek|stop|thumbs|snapshot";
 
 #[derive(Debug, thiserror::Error)]
 pub enum WallpaperError {
@@ -46,7 +45,9 @@ pub enum WallpaperError {
     Socket,
     #[error("output is not currently advertised")]
     Output,
-    #[error("apply/load requires output, file and optional start seconds")]
+    #[error(
+        "apply/load take output, file and optional start seconds; apply-missing takes output and file"
+    )]
     Arity,
     #[error("seconds must be finite and in 0..864000")]
     Seconds,
@@ -127,12 +128,12 @@ fn save(file: &Path, assignments: &Map<String, Value>) -> Result<(), WallpaperEr
     Ok(())
 }
 
-/// Sets or clears one output's assignment under the assignments lock.
-pub fn update_assignment(
+/// Runs `change` on the assignments read under `assignments.json.lock`, saving any change before
+/// the lock is released, so whatever `change` does to playback lands together with its record.
+pub fn with_assignments<T>(
     file: &Path,
-    name: &str,
-    path: Option<&str>,
-) -> Result<Map<String, Value>, WallpaperError> {
+    change: impl FnOnce(&mut Map<String, Value>) -> Result<T, WallpaperError>,
+) -> Result<(T, Map<String, Value>), WallpaperError> {
     let parent = file.parent().ok_or(WallpaperError::Assignments)?;
     std::fs::create_dir_all(parent)?;
     let mut lock_name = file.as_os_str().to_owned();
@@ -143,16 +144,32 @@ pub fn update_assignment(
         .open(PathBuf::from(lock_name))?;
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
         .map_err(std::io::Error::from)?;
-    let mut data = assignment_data(file)?;
-    match path {
-        Some(path) => {
-            data.insert(name.to_owned(), Value::String(path.to_owned()));
-        }
-        None => {
-            data.shift_remove(name);
-        }
+    let before = assignment_data(file)?;
+    let mut data = before.clone();
+    let result = change(&mut data)?;
+    if data != before {
+        save(file, &data)?;
     }
-    save(file, &data)?;
+    Ok((result, data))
+}
+
+/// Sets or clears one output's assignment under the assignments lock.
+pub fn update_assignment(
+    file: &Path,
+    name: &str,
+    path: Option<&str>,
+) -> Result<Map<String, Value>, WallpaperError> {
+    let ((), data) = with_assignments(file, |data| {
+        match path {
+            Some(path) => {
+                data.insert(name.to_owned(), Value::String(path.to_owned()));
+            }
+            None => {
+                data.shift_remove(name);
+            }
+        }
+        Ok(())
+    })?;
     Ok(data)
 }
 
@@ -388,6 +405,10 @@ impl Owner {
         for name in gone {
             self.stop(&name);
         }
+        // Writers outside this process (offline `wallpaper-randomize`) persist under the lock too.
+        if let Ok(assignments) = assignment_data(&self.places.state) {
+            self.assignments = assignments;
+        }
         for name in &names {
             if self.running(name)
                 || self
@@ -460,6 +481,63 @@ impl Owner {
         result
     }
 
+    /// Starts the output's mpvpaper if needed, then loads `file` and seeks to `start`.
+    fn load(
+        &mut self,
+        name: &str,
+        file: &str,
+        start: Option<&String>,
+    ) -> Result<(), WallpaperError> {
+        if !self.running(name) {
+            self.start(name, file)?;
+        }
+        let socket = self.socket(name);
+        ipc(&socket, &json!(["loadfile", file, "replace"]))?;
+        if let Some(start) = start {
+            ipc(&socket, &json!(["seek", seconds(start)?, "absolute"]))?;
+        }
+        Ok(())
+    }
+
+    /// Loads `file` and records it, both under the assignments lock.
+    fn apply(
+        &mut self,
+        name: &str,
+        file: &str,
+        start: Option<&String>,
+    ) -> Result<(), WallpaperError> {
+        let file = valid_file(&self.places.directory, file)?;
+        let state = self.places.state.clone();
+        let ((), assignments) = with_assignments(&state, |data| {
+            self.load(name, &file, start)?;
+            data.insert(name.to_owned(), Value::String(file.clone()));
+            Ok(())
+        })?;
+        self.assignments = assignments;
+        Ok(())
+    }
+
+    /// Applies `file` only if the output has no playable assignment in the file as read under
+    /// the lock; true when it was skipped.
+    fn apply_missing(&mut self, name: &str, file: &str) -> Result<bool, WallpaperError> {
+        let file = valid_file(&self.places.directory, file)?;
+        let state = self.places.state.clone();
+        let directory = self.places.directory.clone();
+        let (skipped, assignments) = with_assignments(&state, |data| {
+            let assigned = data
+                .get(name)
+                .and_then(Value::as_str)
+                .is_some_and(|path| valid_file(&directory, path).is_ok());
+            if !assigned {
+                self.load(name, &file, None)?;
+                data.insert(name.to_owned(), Value::String(file.clone()));
+            }
+            Ok(assigned)
+        })?;
+        self.assignments = assignments;
+        Ok(skipped)
+    }
+
     /// One control-socket command.
     pub fn command(&mut self, args: &[String]) -> Result<Value, WallpaperError> {
         let action = args.first().ok_or(WallpaperError::Command)?.as_str();
@@ -480,20 +558,17 @@ impl Owner {
         let socket = self.socket(&name);
         match (action, args.len()) {
             ("playing", _) => return Ok(self.playing(&name)),
-            ("apply" | "load", 3 | 4) => {
+            ("load", 3 | 4) => {
                 let file = valid_file(&self.places.directory, &args[2])?;
-                if !self.running(&name) {
-                    self.start(&name, &file)?;
-                }
-                ipc(&socket, &json!(["loadfile", file, "replace"]))?;
-                if let Some(start) = args.get(3) {
-                    ipc(&socket, &json!(["seek", seconds(start)?, "absolute"]))?;
-                }
-                if action == "apply" {
-                    self.assignments = update_assignment(&self.places.state, &name, Some(&file))?;
+                self.load(&name, &file, args.get(3))?;
+            }
+            ("apply", 3 | 4) => self.apply(&name, &args[2], args.get(3))?,
+            ("apply-missing", 3) => {
+                if self.apply_missing(&name, &args[2])? {
+                    return Ok(json!({"ok": true, "skipped": true}));
                 }
             }
-            ("apply" | "load", _) => return Err(WallpaperError::Arity),
+            ("apply" | "load" | "apply-missing", _) => return Err(WallpaperError::Arity),
             ("pause", 3) if matches!(args[2].as_str(), "yes" | "no") => {
                 ipc(&socket, &json!(["set_property", "pause", args[2] == "yes"]))?;
             }
@@ -501,8 +576,13 @@ impl Owner {
                 ipc(&socket, &json!(["seek", seconds(&args[2])?, "absolute"]))?;
             }
             ("stop", 2) => {
-                self.stop(&name);
-                self.assignments = update_assignment(&self.places.state, &name, None)?;
+                let state = self.places.state.clone();
+                let ((), assignments) = with_assignments(&state, |data| {
+                    self.stop(&name);
+                    data.shift_remove(&name);
+                    Ok(())
+                })?;
+                self.assignments = assignments;
             }
             _ => return Err(WallpaperError::Unsupported),
         }

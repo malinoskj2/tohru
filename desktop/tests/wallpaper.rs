@@ -372,3 +372,110 @@ fn crashed_and_hotplugged_outputs_restart_without_touching_other_wallpapers() {
     let external_pid = i32::try_from(external.0.id()).unwrap();
     assert!(alive(external_pid));
 }
+
+impl Desktop {
+    fn second_file(&self) -> String {
+        let path = self.path("walls/sea.webm");
+        std::fs::write(&path, b"video").unwrap();
+        path.canonicalize().unwrap().display().to_string()
+    }
+
+    fn assigned(&self) -> Value {
+        let raw = std::fs::read_to_string(self.path("state/assignments.json")).unwrap();
+        serde_json::from_str::<Value>(&raw).unwrap()["assignments"].clone()
+    }
+}
+
+#[test]
+fn apply_missing_never_overwrites_a_panel_choice_made_after_the_scan() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let chosen = desktop.file();
+    let random = desktop.second_file();
+
+    let scan = desktop.json(&["scan"]);
+    assert_eq!(scan["assignments"], json!({}));
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &chosen]),
+        json!({"ok": true})
+    );
+    assert_eq!(
+        desktop.json(&["apply-missing", "DP-1", &random]),
+        json!({"ok": true, "skipped": true})
+    );
+
+    assert_eq!(desktop.assigned(), json!({"DP-1": chosen}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(chosen));
+    assert!(
+        !desktop
+            .loaded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|command| command[1] == json!(random))
+    );
+    assert!(owner.stop());
+}
+
+#[test]
+fn apply_missing_seeds_unassigned_and_unplayable_outputs() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let random = desktop.second_file();
+
+    assert!(
+        desktop
+            .error(&["apply-missing", "DP-1", &random, "4"])
+            .contains("apply-missing takes output and file")
+    );
+    assert_eq!(
+        desktop.json(&["apply-missing", "DP-1", &random]),
+        json!({"ok": true})
+    );
+    assert_eq!(desktop.assigned(), json!({"DP-1": random}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(random));
+
+    std::fs::remove_file(&random).unwrap();
+    let file = desktop.file();
+    assert_eq!(
+        desktop.json(&["apply-missing", "DP-1", &file]),
+        json!({"ok": true})
+    );
+    assert_eq!(desktop.assigned(), json!({"DP-1": file}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(file));
+    assert!(owner.stop());
+}
+
+#[test]
+fn apply_missing_decides_under_the_lock_from_the_file() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let external = desktop.file();
+    let random = desktop.second_file();
+
+    std::fs::create_dir_all(desktop.path("state")).unwrap();
+    let lock = std::fs::File::create(desktop.path("state/assignments.json.lock")).unwrap();
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    let pending = desktop
+        .command(&["apply-missing", "DP-1", &random])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::fs::write(
+        desktop.path("state/assignments.json"),
+        format!(r#"{{"assignments": {{"DP-1": "{external}"}}}}"#),
+    )
+    .unwrap();
+    drop(lock);
+
+    let output = pending.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"ok": true, "skipped": true})
+    );
+    assert_eq!(desktop.assigned(), json!({"DP-1": external}));
+    assert!(desktop.loaded.lock().unwrap().is_empty());
+    assert!(owner.stop());
+}
