@@ -118,39 +118,64 @@ pub fn assignment_data(file: &Path) -> Result<Map<String, Value>, WallpaperError
     }
 }
 
-fn save(file: &Path, assignments: &Map<String, Value>) -> Result<(), WallpaperError> {
-    let parent = file.parent().ok_or(WallpaperError::Assignments)?;
-    std::fs::create_dir_all(parent)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary.write_all(pyjson::dumps(&json!({"assignments": assignments})).as_bytes())?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(file).map_err(|error| error.error)?;
-    Ok(())
+/// The assignments as read under `assignments.json.lock`, held until this is dropped.
+pub struct Transaction {
+    _lock: std::fs::File,
+    file: PathBuf,
+    data: Map<String, Value>,
 }
 
-/// Runs `change` on the assignments read under `assignments.json.lock`, saving any change before
-/// the lock is released, so whatever `change` does to playback lands together with its record.
-pub fn with_assignments<T>(
-    file: &Path,
-    change: impl FnOnce(&mut Map<String, Value>) -> Result<T, WallpaperError>,
-) -> Result<(T, Map<String, Value>), WallpaperError> {
-    let parent = file.parent().ok_or(WallpaperError::Assignments)?;
-    std::fs::create_dir_all(parent)?;
-    let mut lock_name = file.as_os_str().to_owned();
-    lock_name.push(".lock");
-    let lock = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(PathBuf::from(lock_name))?;
-    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
-        .map_err(std::io::Error::from)?;
-    let before = assignment_data(file)?;
-    let mut data = before.clone();
-    let result = change(&mut data)?;
-    if data != before {
-        save(file, &data)?;
+/// A new assignments file written and synced beside the old one, waiting to replace it.
+pub struct Staged {
+    temporary: tempfile::NamedTempFile,
+    file: PathBuf,
+}
+
+impl Transaction {
+    pub fn begin(file: &Path) -> Result<Self, WallpaperError> {
+        let parent = file.parent().ok_or(WallpaperError::Assignments)?;
+        std::fs::create_dir_all(parent)?;
+        let mut lock_name = file.as_os_str().to_owned();
+        lock_name.push(".lock");
+        let lock = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(PathBuf::from(lock_name))?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(std::io::Error::from)?;
+        Ok(Self {
+            data: assignment_data(file)?,
+            _lock: lock,
+            file: file.to_owned(),
+        })
     }
-    Ok((result, data))
+
+    /// The committed assignments.
+    #[must_use]
+    pub fn data(&self) -> &Map<String, Value> {
+        &self.data
+    }
+
+    /// Writes `data` to a synced temporary file, so only the rename is left to fail.
+    pub fn stage(&self, data: &Map<String, Value>) -> Result<Staged, WallpaperError> {
+        let parent = self.file.parent().ok_or(WallpaperError::Assignments)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        temporary.write_all(pyjson::dumps(&json!({"assignments": data})).as_bytes())?;
+        temporary.as_file().sync_all()?;
+        Ok(Staged {
+            temporary,
+            file: self.file.clone(),
+        })
+    }
+}
+
+impl Staged {
+    pub fn commit(self) -> Result<(), WallpaperError> {
+        self.temporary
+            .persist(&self.file)
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
 }
 
 /// Sets or clears one output's assignment under the assignments lock.
@@ -159,17 +184,17 @@ pub fn update_assignment(
     name: &str,
     path: Option<&str>,
 ) -> Result<Map<String, Value>, WallpaperError> {
-    let ((), data) = with_assignments(file, |data| {
-        match path {
-            Some(path) => {
-                data.insert(name.to_owned(), Value::String(path.to_owned()));
-            }
-            None => {
-                data.shift_remove(name);
-            }
+    let transaction = Transaction::begin(file)?;
+    let mut data = transaction.data().clone();
+    match path {
+        Some(path) => {
+            data.insert(name.to_owned(), Value::String(path.to_owned()));
         }
-        Ok(())
-    })?;
+        None => {
+            data.shift_remove(name);
+        }
+    }
+    transaction.stage(&data)?.commit()?;
     Ok(data)
 }
 
@@ -405,7 +430,8 @@ impl Owner {
         for name in gone {
             self.stop(&name);
         }
-        // Writers outside this process (offline `wallpaper-randomize`) persist under the lock too.
+        // Picks up assignments written outside this process (offline `wallpaper-randomize`) for
+        // outputs this owner starts; a running mpvpaper is never reloaded or stopped by it.
         if let Ok(assignments) = assignment_data(&self.places.state) {
             self.assignments = assignments;
         }
@@ -482,60 +508,100 @@ impl Owner {
     }
 
     /// Starts the output's mpvpaper if needed, then loads `file` and seeks to `start`.
-    fn load(
-        &mut self,
-        name: &str,
-        file: &str,
-        start: Option<&String>,
-    ) -> Result<(), WallpaperError> {
+    fn load(&mut self, name: &str, file: &str, start: Option<f64>) -> Result<(), WallpaperError> {
         if !self.running(name) {
             self.start(name, file)?;
         }
         let socket = self.socket(name);
         ipc(&socket, &json!(["loadfile", file, "replace"]))?;
         if let Some(start) = start {
-            ipc(&socket, &json!(["seek", seconds(start)?, "absolute"]))?;
+            ipc(&socket, &json!(["seek", start, "absolute"]))?;
         }
         Ok(())
     }
 
-    /// Loads `file` and records it, both under the assignments lock.
-    fn apply(
+    /// Puts the output back on its committed assignment after `error` left playback unknown:
+    /// a fresh mpvpaper with the committed file, or none when nothing playable is committed.
+    fn restore(
+        &mut self,
+        name: &str,
+        committed: &Map<String, Value>,
+        error: &WallpaperError,
+    ) -> WallpaperError {
+        let previous = committed
+            .get(name)
+            .and_then(Value::as_str)
+            .and_then(|path| valid_file(&self.places.directory, path).ok());
+        let Some(previous) = previous else {
+            self.stop(name);
+            return WallpaperError::Owner(format!(
+                "{error}; {name} stopped, assignments unchanged"
+            ));
+        };
+        match self.start(name, &previous) {
+            Ok(()) => WallpaperError::Owner(format!(
+                "{error}; {name} restored to {previous}, assignments unchanged"
+            )),
+            Err(restore) => {
+                self.stop(name);
+                self.retry_at.remove(name);
+                WallpaperError::Owner(format!(
+                    "{error}; restoring {previous} on {name} failed ({restore}), so it is stopped \
+                     until the owner retries the saved assignment"
+                ))
+            }
+        }
+    }
+
+    /// Stages `file` as the output's assignment, plays it, then commits; any failure puts the
+    /// output back on its committed assignment. With `only_missing`, an output that already has
+    /// a playable assignment is left alone and true is returned.
+    fn assign(
         &mut self,
         name: &str,
         file: &str,
         start: Option<&String>,
-    ) -> Result<(), WallpaperError> {
+        only_missing: bool,
+    ) -> Result<bool, WallpaperError> {
         let file = valid_file(&self.places.directory, file)?;
-        let state = self.places.state.clone();
-        let ((), assignments) = with_assignments(&state, |data| {
-            self.load(name, &file, start)?;
-            data.insert(name.to_owned(), Value::String(file.clone()));
-            Ok(())
-        })?;
-        self.assignments = assignments;
-        Ok(())
-    }
-
-    /// Applies `file` only if the output has no playable assignment in the file as read under
-    /// the lock; true when it was skipped.
-    fn apply_missing(&mut self, name: &str, file: &str) -> Result<bool, WallpaperError> {
-        let file = valid_file(&self.places.directory, file)?;
-        let state = self.places.state.clone();
-        let directory = self.places.directory.clone();
-        let (skipped, assignments) = with_assignments(&state, |data| {
-            let assigned = data
+        let start = start.map(|start| seconds(start)).transpose()?;
+        let transaction = Transaction::begin(&self.places.state)?;
+        let committed = transaction.data().clone();
+        if only_missing
+            && committed
                 .get(name)
                 .and_then(Value::as_str)
-                .is_some_and(|path| valid_file(&directory, path).is_ok());
-            if !assigned {
-                self.load(name, &file, None)?;
-                data.insert(name.to_owned(), Value::String(file.clone()));
-            }
-            Ok(assigned)
-        })?;
-        self.assignments = assignments;
-        Ok(skipped)
+                .is_some_and(|path| valid_file(&self.places.directory, path).is_ok())
+        {
+            self.assignments = committed;
+            return Ok(true);
+        }
+        let mut next = committed.clone();
+        next.insert(name.to_owned(), Value::String(file.clone()));
+        let staged = transaction.stage(&next)?;
+        if let Err(error) = self.load(name, &file, start).and_then(|()| staged.commit()) {
+            self.assignments = committed.clone();
+            return Err(self.restore(name, &committed, &error));
+        }
+        self.assignments = next;
+        Ok(false)
+    }
+
+    /// Stops the output and clears its assignment, staged before the stop.
+    fn unassign(&mut self, name: &str) -> Result<(), WallpaperError> {
+        let transaction = Transaction::begin(&self.places.state)?;
+        let mut next = transaction.data().clone();
+        next.shift_remove(name);
+        let staged = transaction.stage(&next)?;
+        self.stop(name);
+        if let Err(error) = staged.commit() {
+            self.assignments.clone_from(transaction.data());
+            return Err(WallpaperError::Owner(format!(
+                "{error}; {name} stopped but its assignment remains, so the owner restarts it"
+            )));
+        }
+        self.assignments = next;
+        Ok(())
     }
 
     /// One control-socket command.
@@ -560,11 +626,14 @@ impl Owner {
             ("playing", _) => return Ok(self.playing(&name)),
             ("load", 3 | 4) => {
                 let file = valid_file(&self.places.directory, &args[2])?;
-                self.load(&name, &file, args.get(3))?;
+                let start = args.get(3).map(|start| seconds(start)).transpose()?;
+                self.load(&name, &file, start)?;
             }
-            ("apply", 3 | 4) => self.apply(&name, &args[2], args.get(3))?,
+            ("apply", 3 | 4) => {
+                self.assign(&name, &args[2], args.get(3), false)?;
+            }
             ("apply-missing", 3) => {
-                if self.apply_missing(&name, &args[2])? {
+                if self.assign(&name, &args[2], None, true)? {
                     return Ok(json!({"ok": true, "skipped": true}));
                 }
             }
@@ -575,15 +644,7 @@ impl Owner {
             ("seek", 3) => {
                 ipc(&socket, &json!(["seek", seconds(&args[2])?, "absolute"]))?;
             }
-            ("stop", 2) => {
-                let state = self.places.state.clone();
-                let ((), assignments) = with_assignments(&state, |data| {
-                    self.stop(&name);
-                    data.shift_remove(&name);
-                    Ok(())
-                })?;
-                self.assignments = assignments;
-            }
+            ("stop", 2) => self.unassign(&name)?,
             _ => return Err(WallpaperError::Unsupported),
         }
         Ok(json!({"ok": true}))

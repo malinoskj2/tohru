@@ -168,6 +168,9 @@ fn serve_mpv(listener: &UnixListener, mut file: String, loaded: &Mutex<Vec<Value
             "loadfile" => {
                 command[1].as_str().unwrap().clone_into(&mut file);
                 loaded.lock().unwrap().push(command.clone());
+                if file.contains("silent") {
+                    continue;
+                }
                 Value::Null
             }
             _ => {
@@ -199,11 +202,19 @@ impl Drop for Owner {
 }
 
 fn mpvpaper_running(root: &Path) -> bool {
+    mpvpaper_count(root) > 0
+}
+
+fn mpvpaper_count(root: &Path) -> usize {
     let needle = root.join("bin/mpvpaper").display().to_string();
-    std::fs::read_dir("/proc").unwrap().flatten().any(|entry| {
-        std::fs::read(entry.path().join("cmdline"))
-            .is_ok_and(|raw| String::from_utf8_lossy(&raw).contains(&needle))
-    })
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            std::fs::read(entry.path().join("cmdline"))
+                .is_ok_and(|raw| String::from_utf8_lossy(&raw).contains(&needle))
+        })
+        .count()
 }
 
 #[test]
@@ -477,5 +488,92 @@ fn apply_missing_decides_under_the_lock_from_the_file() {
     );
     assert_eq!(desktop.assigned(), json!({"DP-1": external}));
     assert!(desktop.loaded.lock().unwrap().is_empty());
+    assert!(owner.stop());
+}
+
+fn wall(desktop: &Desktop, name: &str) -> String {
+    let path = desktop.path("walls").join(name);
+    std::fs::write(&path, b"video").unwrap();
+    path.canonicalize().unwrap().display().to_string()
+}
+
+#[test]
+fn a_failed_save_changes_neither_playback_nor_assignments() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let chosen = desktop.file();
+    let other = desktop.second_file();
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &chosen]),
+        json!({"ok": true})
+    );
+    let state = desktop.path("state");
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    assert!(
+        desktop
+            .error(&["apply", "DP-1", &other, "nan"])
+            .contains("seconds must be finite")
+    );
+    assert!(
+        desktop
+            .error(&["apply", "DP-1", &other])
+            .contains("Permission denied")
+    );
+    assert_eq!(desktop.assigned(), json!({"DP-1": chosen}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(chosen));
+    assert!(
+        !desktop
+            .loaded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|command| command[1] == json!(other))
+    );
+
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(desktop.json(&["stop", "DP-1"]), json!({"ok": true}));
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(
+        desktop
+            .error(&["apply-missing", "DP-1", &other])
+            .contains("Permission denied")
+    );
+    assert_eq!(desktop.assigned(), json!({}));
+    assert!(!mpvpaper_running(desktop.root.path()));
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(owner.stop());
+}
+
+#[test]
+fn an_unacknowledged_loadfile_puts_the_committed_wallpaper_back() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let chosen = desktop.file();
+    let silent = wall(&desktop, "silent.mp4");
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &chosen]),
+        json!({"ok": true})
+    );
+
+    let error = desktop.error(&["apply", "DP-1", &silent]);
+    assert!(error.contains("did not answer"), "{error}");
+    assert!(error.contains(&format!("restored to {chosen}")), "{error}");
+    assert_eq!(desktop.assigned(), json!({"DP-1": chosen}));
+    let playing = common::wait_for(|| {
+        Some(desktop.json(&["playing", "DP-1"])).filter(|playing| !playing.is_null())
+    });
+    assert_eq!(playing["path"], json!(chosen));
+    assert_eq!(mpvpaper_count(desktop.root.path()), 1);
+
+    assert_eq!(desktop.json(&["stop", "DP-1"]), json!({"ok": true}));
+    let error = desktop.error(&["apply-missing", "DP-1", &silent]);
+    assert!(
+        error.contains("DP-1 stopped, assignments unchanged"),
+        "{error}"
+    );
+    assert_eq!(desktop.assigned(), json!({}));
+    assert!(!mpvpaper_running(desktop.root.path()));
+    assert_eq!(desktop.json(&["playing", "DP-1"]), Value::Null);
     assert!(owner.stop());
 }

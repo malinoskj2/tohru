@@ -30,9 +30,11 @@ monitor query, personal scripts, service names or home-directory links are used.
 `tohru-wallpaper` owns process/socket policy and atomic state;
 `tohru-wallpaper-media` preserves the original thumbnail/snapshot pipeline.
 A wallpaper not already owned by Tohru is never killed or adopted. Every writer
-takes `assignments.json.lock` and holds it across playback and the write, so
-the file and playback never disagree. Hotplug polling rereads the file and
-restores assignments; temporary discovery failure preserves currently running
+takes `assignments.json.lock`, stages the new file, changes playback, then
+commits; if playback or the commit fails, the output goes back to its committed
+assignment (or stops when it has none) and the file is left as it was. Hotplug
+polling rereads the file to start outputs that have no running mpvpaper, but
+never reloads or stops one that is already running; temporary discovery failure preserves currently running
 children. Shutdown terminates/reaps owned children and removes their sockets.
 Tests distinguish local child/socket lifecycle from unperformed live mpvpaper
 rendering and physical display checks.
