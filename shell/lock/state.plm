@@ -52,6 +52,7 @@ part LockState {
  text date_caps = ""
  text date_comma_caps = ""
  text date_bar = ""
+ measure lock_bar_clock
  fact ws_active = 1
  fact ws_count = 5
  text user = ""

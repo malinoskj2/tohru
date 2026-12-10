@@ -72,6 +72,17 @@ local forwarded=false;for _,command in ipairs(said)do forwarded=forwarded or com
 assert(config['notifications.position'].value=='bottom-right' and said[1]=='emit config_reload' and forwarded)
 print('PASS Settings process writes through its owner, reloads the bar and forwards runtime overrides')
 
+said={};text.settings_search='';handlers.settings_category(2)
+local corner_row
+for index,row in ipairs(model.settings_rows)do if row.title=='Corner size' then corner_row=index-1 end end
+assert(corner_row and model.settings_rows[corner_row+1].editable and not fact.settings_corner_editing)
+handlers.settings_row(corner_row);assert(fact.settings_corner_editing and not fact.settings_model_editing)
+handlers.settings_model_cancel();assert(not fact.settings_corner_editing)
+handlers.settings_row(corner_row);text.settings_corner_size_edit='48';handlers['submit:settings_corner_size_edit']()
+assert(config['appearance.corner_size'].value==48 and not fact.settings_corner_editing)
+handlers.settings_row(corner_row);handlers.settings_category(1);assert(not fact.settings_corner_editing)
+print('PASS Corner size opens its editor from its row and closes it on apply, cancel and navigation')
+
 handlers.settings_category(3)
 search("Echo cancellation")
 handlers.settings_close()

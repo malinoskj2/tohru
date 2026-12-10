@@ -12,6 +12,7 @@ return function(publish)
         if not ok then text.settings_ui_error = tostring(settings); return end
         text.settings_ui_error = warning or ""
         text.settings_error = warning or ""
+        fact.settings_corner_editing = false
         publish(settings)
     end)
     return {

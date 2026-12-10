@@ -3,7 +3,7 @@ return function(applied, publish_corner)
     local pages = {"Bar", "Appearance", "System", "Shortcuts", "Assistant"}
     local providers = {"codex", "claude", "gemini", "agy", "opencode"}
     local selected_provider, editing = 1, nil
-    local function cancel_edit() editing=nil;fact.settings_model_editing=false end
+    local function cancel_edit() editing=nil;fact.settings_model_editing=false;fact.settings_corner_editing=false end
     local history, position, rows = {1}, 1, {}
     local snapshot = tohru_settings.snapshot()
     for index, provider in ipairs(providers) do
@@ -56,7 +56,6 @@ return function(applied, publish_corner)
         fact.settings_can_back = position > 1
         fact.settings_can_forward = position < #history
         local query = string.sub(text.settings_search or "", 1, 256):lower()
-        fact.settings_appearance_page = page==2 and query==""
         text.settings_heading = query ~= "" and "Search results" or pages[page]
         local categories = {}
         for id, title in ipairs(pages) do categories[id] = {id=id, title=title, selected=id==page} end
@@ -77,7 +76,8 @@ return function(applied, publish_corner)
             {page=2, key="appearance.corners", title="Screen corners", detail="Native corner overlays on every output",
              value=snapshot["appearance.corners"].value, editable=true, managed=snapshot["appearance.corners"].managed,
              temporary=snapshot["appearance.corners"].runtime_override},
-            {page=2, title="Corner size", detail=tostring(snapshot["appearance.corner_size"].value) .. " logical pixels", editable=false},
+            {page=2, title="Corner size", detail=tostring(snapshot["appearance.corner_size"].value) .. " logical pixels · Activate to edit",
+             editable=true, choice=true, operation="corner_size"},
             {page=2, key="appearance.palette", title="Palette", choice=true,
              detail=choice_detail(snapshot["appearance.palette"]), editable=true,
              managed=snapshot["appearance.palette"].managed, temporary=snapshot["appearance.palette"].runtime_override},
@@ -173,8 +173,7 @@ return function(applied, publish_corner)
             history[#history+1]=page; position=#history
         end
         text.settings_search=""
-        editing=nil
-        fact.settings_model_editing=false
+        cancel_edit()
         fact.settings_selected=0
         refresh()
     end
@@ -184,6 +183,11 @@ return function(applied, publish_corner)
         if not row or not row.editable then return end
         if row.operation == "shortcut_setup" then query_shortcuts("setup"); return end
         if row.operation == "shortcut_configure" then query_shortcuts("configure"); return end
+        if row.operation == "corner_size" then
+            cancel_edit()
+            fact.settings_corner_editing=true
+            return
+        end
         if row.operation == "refresh_shortcuts" then if query_shortcuts then query_shortcuts() end; return end
         if row.operation == "shortcut_page" then
             shortcut_offset = shortcut_offset + 10
@@ -192,12 +196,12 @@ return function(applied, publish_corner)
         end
         if row.provider_picker then
             selected_provider=selected_provider%#providers+1
-            editing=nil
-            fact.settings_model_editing=false
+            cancel_edit()
             refresh()
             return
         end
         if row.text_edit then
+            cancel_edit()
             editing=row.key
             text.settings_model_edit=(snapshot[row.key] and snapshot[row.key].value) or ""
             text.settings_model_label=row.title.." (empty restores inheritance)"

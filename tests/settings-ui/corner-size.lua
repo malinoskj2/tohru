@@ -1,5 +1,5 @@
 -- Actual numeric preference module; all operations use the existing owner boundary.
-text,handlers={},{}
+text,fact,handlers={},{},{}
 function on(name,callback)assert(not handlers[name]);handlers[name]=callback end
 local setting={value=32,managed=false,runtime_override=false}
 local settings={['appearance.corner_size']=setting}
@@ -22,16 +22,21 @@ assert(text.settings_corner_size_edit=='32' and text.settings_corner_size_notice
 text.settings_corner_size_edit='75';bridge.publish(settings)
 assert(text.settings_corner_size_edit=='75')
 for _,value in ipairs({'1','32','99','100'})do
+    fact.settings_corner_editing=true
     text.settings_corner_size_edit=value;handlers['submit:settings_corner_size_edit']()
     assert(setting.value==tonumber(value) and text.settings_corner_size_edit==value)
+    assert(fact.settings_corner_editing==false)
 end
 assert(calls==4 and published==4)
 for _,invalid in ipairs({'0','101','-1','+1','01',' 1','1 ','1.5','1e2','0x20','',string.rep('9',4096),'32\nemit quit'})do
+    fact.settings_corner_editing=true
     text.settings_corner_size_edit=invalid;handlers['submit:settings_corner_size_edit']()
+    assert(fact.settings_corner_editing)
     assert(calls==4 and published==4 and setting.value==100)
     assert(text.settings_corner_size_edit==invalid and text.settings_ui_error:find('1 to 100'))
 end
 refused=true;text.settings_corner_size_edit='40';handlers['submit:settings_corner_size_edit']()
+assert(fact.settings_corner_editing)
 assert(calls==5 and published==4 and setting.value==100)
 assert(text.settings_corner_size_edit=='40' and text.settings_ui_error:find('write refused'))
 refused=false;warning='committed but durability unconfirmed';setting.managed=true

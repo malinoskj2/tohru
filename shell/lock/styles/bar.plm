@@ -2,6 +2,8 @@ part LockBar {
  // The bar as it was, drawn by the lock: the real one is under the lock surface and cannot show.
  let lb_slot = clamp(ws_active, 1, max(1, ws_count))
  let lb_f = clamp((lb_slot - 1) * 16 / 64, 0, 1)
+ // The bar's own row: the clock ends 110 px from the right edge and each 24 px button sits 26 px further left.
+ let lb_net_x = 1810 - round(lock_bar_clock.width) - 14 - 26
  group {
   show: style >= 1 and not is_greeter
   opacity: pick(style, 0, 0.92, 1, 1, 1, 1, 1, 1, 1, 1, 0.95)
@@ -28,10 +30,10 @@ part LockBar {
    curve 1827.5, -0.5 via 1824.186, -0.5
   }
   shader lock_ribbon { at: 100, -6; size: max(5, ws_count) * 16 + 24, 42; values: (lb_slot - 1) * 16 + 8, 0, 2, (lb_slot - 1) * 16 + 8, 0, 0, (lb_slot - 1) * 16 + 8, 1; colors: if(lb_f < 0.25, mix(st0, st1, lb_f * 4), if(lb_f < 0.5, mix(st1, st2, lb_f * 4 - 1), if(lb_f < 0.75, mix(st2, st3, lb_f * 4 - 2), mix(st3, st4, lb_f * 4 - 3)))), #ffffff }
-  text "{date_bar}   {clock_hm}" { at: 1803, 15.5; anchor: right center; size: 13; weight: 500; family: "SF Pro Text:tnum"; color: #ffffff; opacity: 92% }
-  image lock_i_wifi { at: 1689, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
-  image lock_i_volume { at: 1663, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
-  image lock_i_bell { at: 1637, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
-  image lock_i_bluetooth { at: 1611, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
+  text "{date_bar}   {clock_hm}" { at: 1803, 15.5; anchor: right center; size: 13; weight: 500; family: "SF Pro Text:tnum"; color: #ffffff; opacity: 92%; measure: lock_bar_clock }
+  image lock_i_wifi { at: lb_net_x + 5, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
+  image lock_i_volume { at: lb_net_x - 21, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
+  image lock_i_bell { at: lb_net_x - 47, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
+  image lock_i_bluetooth { at: lb_net_x - 73, 8; size: 14, 14; tint: #ffffff; opacity: 92% }
  }
 }

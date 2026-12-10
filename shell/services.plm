@@ -50,10 +50,10 @@ part RootServiceControls {
     zone box root_network { from: root_net_x, 4; size: 24, 22; corner: 7; cursor: pointer; label: "Network" }
     box { from: root_net_x, 4; size: 24, 22; corner: 7; color: bar_ink; opacity: max(root_network.hover * 10%, root_network.pressed * 16%) }
     image root_ethernet { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: if(net.online, 92%, 38%); show: net.kind == wired }
-    image root_wifi { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 60 }
-    image root_wifi_high { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 35 and net.strength < 60 }
-    image root_wifi_low { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 15 and net.strength < 35 }
-    image root_wifi_zero { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: if(net.online, 92%, 38%); show: net.kind != wired and net.wifi and (not net.online or net.strength < 15) }
+    image root_wifi { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 0.6 }
+    image root_wifi_high { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 0.35 and net.strength < 0.6 }
+    image root_wifi_low { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 92%; show: net.kind != wired and net.wifi and net.online and net.strength >= 0.15 and net.strength < 0.35 }
+    image root_wifi_zero { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: if(net.online, 92%, 38%); show: net.kind != wired and net.wifi and (not net.online or net.strength < 0.15) }
     image root_wifi_off { at: round(root_net_x + 5), 8; size: 14, 14; tint: bar_ink; opacity: 38%; show: net.kind != wired and not net.wifi }
     on press root_network { emit network_toggle }
     on press root_media { emit media_toggle }

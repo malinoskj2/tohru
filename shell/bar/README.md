@@ -41,7 +41,7 @@ The application icon comes from matching the focused window's class against the 
 
 ## Workspace switcher
 
-The switcher shows workspaces 1 to 10 and can only switch to workspaces the compositor reports; it cannot create one. Its motion is Pleamar springs declared in `rail-state.plm`, which stop drawing once the wave has died out; `rail.luau` only sets where the bead should go and the random draws for each switch (spring, swell, crest reach, wave life). `ribbon.wgsl` draws it from Pleamar's eight shader values. Pleamar gathers Hyprland's workspace events for 50 ms, so the motion starts a few frames after j2bar's.
+The switcher shows workspaces 1 to 10 and can only switch to workspaces the compositor reports; it cannot create one. It draws one unmarked track with a slot for each reported workspace, in ID order with gaps closed (workspaces 1, 2, 3 and 5 make four slots), and the bead on the active one; it does not mark which workspaces hold windows. Its motion is Pleamar springs declared in `rail-state.plm`, which stop drawing once the wave has died out; `rail.luau` only sets where the bead should go and the random draws for each switch (spring, swell, crest reach, wave life). `ribbon.wgsl` draws it from Pleamar's eight shader values. Pleamar gathers Hyprland's workspace events for 50 ms, so the motion starts a few frames after j2bar's.
 
 ## Notification bell
 

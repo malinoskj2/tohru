@@ -1,7 +1,7 @@
 part SettingsState {
  fact settings_open = false
  fact settings_page = 1
- fact settings_appearance_page = false
+ fact settings_corner_editing = false
  event setting_palette ->
  fact settings_selected = 0
  fact settings_sidebar = true

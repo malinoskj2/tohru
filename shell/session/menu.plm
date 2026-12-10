@@ -25,8 +25,12 @@ scene TohruSession {
     let menu_cancel = ink_surface
     let menu_quiet = ink_sub0
     let menu_error = ink_red
-    popup menu { at: 8, 38; size: 304, 292; open: open; bright: panel_bright
-        box { from: 0, 0; size: 304, 292; corner: 16; color: menu_body; glass: 100% }
+    measure menu_error_text
+    let menu_error_y = if(confirming > 0, 256, 172)
+    prop menu_h = 168 ~spring(196, 21.84)
+    follow menu_h = if(menu_error_text.width > 0, menu_error_y + 36, if(confirming > 0, 258, 168))
+    popup menu { at: 8, 38; size: 304, ceil(menu_h); open: open; bright: panel_bright
+        box { from: 0, 0; size: 304, menu_h; corner: 16; color: menu_body; glass: 100% }
         text "NixOS" { at: 16, 20; anchor: left center; size: 13; family: "SF Pro Text"; color: menu_ink }
         repeat i in 0..5 {
             box row { from: 8, 40 + i * 24; size: 288, 24; corner: 7; color: menu_row; opacity: if(selected == i + 1, 18%, 0%); cursor: pointer }
@@ -43,7 +47,7 @@ scene TohruSession {
         box accept_button { at: 224, 211; size: 128, 28; corner: 9; color: #bb6f9a; cursor: pointer; show: confirming > 0; agent: no }
         text accept { at: 224, 211; anchor: center; size: 13; family: "SF Pro Text"; color: #ffffff; show: confirming > 0 }
         text "{remaining}s to cancel automatically" { at: 16, 242; anchor: left center; size: 11; family: "SF Pro Text"; color: menu_quiet; show: confirming > 0 }
-        text error { at: 16, 263; width: 272; lines: 2; size: 11; family: "SF Pro Text"; color: menu_error }
+        text error { at: 16, menu_error_y; width: 272; lines: 2; size: 11; family: "SF Pro Text"; color: menu_error; measure: menu_error_text }
         on press cancel_button { emit cancel_choice }
         on press accept_button { emit accept_choice }
     }

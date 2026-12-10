@@ -6,7 +6,7 @@ The Lock, Sleep, Restart, Shut Down and Log Out menu. It runs as its own process
 
 | File | Contents |
 |---|---|
-| `menu.plm` | A 1×1 px anchor surface and the 304×292 px menu popup, at the top left of the output below the bar. Permissions: `run` for `loginctl lock-session` and `systemctl suspend`, and the `window`, `session.reboot`, `session.poweroff` and `session.logout` services |
+| `menu.plm` | A 1×1 px anchor surface and the 304 px wide menu popup, 168 px tall with the five items and growing for a confirmation or an error, at the top left of the output below the bar. Permissions: `run` for `loginctl lock-session` and `systemctl suspend`, and the `window`, `session.reboot`, `session.poweroff` and `session.logout` services |
 | `menu.luau` | Opening, choosing, the confirmation countdown and running the actions |
 | `OWNERSHIP.md` | Which programs provide the lock screen, the polkit agent and notifications |
 
