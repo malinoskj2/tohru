@@ -3,6 +3,10 @@ local pending = nil
 local countdown = nil
 local actions = { "lock", "sleep", "reboot", "poweroff", "logout" }
 local labels = { "Lock Screen", "Sleep", "Restart", "Shut Down", "Log Out" }
+local function set_error(message)
+    text.error = message
+    fact.has_error = message ~= ""
+end
 local function clear()
     if countdown then cancel(countdown); countdown = nil end
     pending = nil
@@ -15,7 +19,7 @@ local function close()
 end
 local function execute(action)
     clear()
-    text.error = ""
+    set_error("")
     local asynchronous = false
     local ok, err = pcall(function()
         if action == "lock" or action == "sleep" then
@@ -24,7 +28,7 @@ local function execute(action)
             text.status = "Waiting for compositor-confirmed lock"
             run("tohru-session-action", { action }, function(out, code)
                 if code ~= 0 then
-                    text.error = out ~= "" and out or "Lock/sleep failed; inspect the session journal"
+                    set_error(out ~= "" and out or "Lock/sleep failed; inspect the session journal")
                     fact.open = true
                     text.status = "Lock/sleep failed"
                 else
@@ -42,7 +46,7 @@ local function execute(action)
     else
         fact.open = true
         text.status = "Request rejected"
-        text.error = tostring(err)
+        set_error(tostring(err))
     end
 end
 local function choose(index)
@@ -96,7 +100,7 @@ sys.watch("window", function(value)
 end)
 refresh()
 settle()
-local function open() clear(); refresh(); settle(); text.error = ""; fact.selected = 1; fact.open = true end
+local function open() clear(); refresh(); settle(); set_error(""); fact.selected = 1; fact.open = true end
 on("menu_open", open)
 on("menu_toggle", function() if fact.open then close() else open() end end)
 on("menu_close", close)
