@@ -68,6 +68,7 @@ return function(applied, publish_corner)
                     value=setting.value, editable=true, managed=setting.managed, temporary=setting.runtime_override}
         end
         local output = snapshot["bar.preferred_output"].value
+        text.settings_corner_detail = tostring(snapshot["appearance.corner_size"].value) .. " logical pixels"
         local catalog = {
             switch(1, "bar.mooncoil", "Mooncoil mark"),
             switch(1, "bar.info_button", "System information button"),
@@ -76,7 +77,7 @@ return function(applied, publish_corner)
             {page=2, key="appearance.corners", title="Screen corners", detail="Native corner overlays on every output",
              value=snapshot["appearance.corners"].value, editable=true, managed=snapshot["appearance.corners"].managed,
              temporary=snapshot["appearance.corners"].runtime_override},
-            {page=2, title="Corner size", detail=tostring(snapshot["appearance.corner_size"].value) .. " logical pixels · Activate to edit",
+            {page=2, title="Corner size", detail=text.settings_corner_detail .. " · Activate to edit",
              editable=true, choice=true, corner=true, operation="corner_size"},
             {page=2, key="appearance.palette", title="Palette", choice=true,
              detail=choice_detail(snapshot["appearance.palette"]), editable=true,
@@ -184,6 +185,7 @@ return function(applied, publish_corner)
         if row.operation == "shortcut_setup" then query_shortcuts("setup"); return end
         if row.operation == "shortcut_configure" then query_shortcuts("configure"); return end
         if row.operation == "corner_size" then
+            if fact.settings_corner_editing then return end
             cancel_edit()
             text.settings_corner_size_edit=tostring(snapshot["appearance.corner_size"].value)
             text.settings_ui_error=""

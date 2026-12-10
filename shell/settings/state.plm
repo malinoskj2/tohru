@@ -9,6 +9,7 @@ part SettingsState {
  fact settings_can_forward = false
  text settings_corner_size_edit = ""
  text settings_corner_size_notice = ""
+ text settings_corner_detail = ""
  text settings_search = ""
  fact settings_model_editing = false
  text settings_model_edit = ""

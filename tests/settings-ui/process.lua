@@ -86,6 +86,9 @@ assert(fact.settings_corner_editing and text.settings_ui_error:find('whole numbe
 handlers.settings_model_cancel();handlers.settings_row(corner_row)
 assert(fact.settings_corner_editing and text.settings_corner_size_edit=='48' and text.settings_ui_error=='' and fact.settings_selected==corner_row)
 assert(model.settings_rows[corner_row+1].corner)
+text.settings_corner_size_edit='57';handlers.settings_row(corner_row)
+assert(fact.settings_corner_editing and text.settings_corner_size_edit=='57')
+assert(text.settings_corner_detail=='48 logical pixels')
 handlers.settings_model_cancel()
 print('PASS Corner size opens its editor from its row and closes it on apply, cancel and navigation')
 

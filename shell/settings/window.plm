@@ -28,7 +28,8 @@ part SettingsWindow {
     size: settings_width, if((setting.corner and settings_corner_editing), 102, 58)
     box hit { from: 0, 0; size: settings_width, if((setting.corner and settings_corner_editing), 102, 58); corner: 10; color: if((setting.corner and settings_corner_editing) or setting.index == settings_selected and not settings_sidebar, ink_card_selected, ink_card); cursor: pointer; active: setting.editable }
     text setting.title { at: 12, 17; anchor: left center; size: 13; family: "SF Pro Text"; color: ink_text }
-    text setting.detail { at: 12, 39; anchor: left center; size: 11; family: "SF Pro Text"; width: settings_width - 68; lines: 1; color: ink_sub0 }
+    text setting.detail { at: 12, 39; anchor: left center; size: 11; family: "SF Pro Text"; width: settings_width - 68; lines: 1; color: ink_sub0; show: not (setting.corner and settings_corner_editing) }
+    text "{settings_corner_detail} · Editing" { at: 12, 39; anchor: left center; size: 11; family: "SF Pro Text"; width: settings_width - 68; lines: 1; color: ink_sub0; show: setting.corner and settings_corner_editing }
     box { from: settings_width - 48, 13; size: 32, 18; corner: 9; color: if(setting.value, ink_lavender, ink_surface); show: setting.editable and not setting.choice }
     ellipse { at: settings_width - 39 + setting.value * 14, 22; radius: 6; color: ink_body; show: setting.editable and not setting.choice }
     on press hit { emit settings_row(setting.index) }
