@@ -9,7 +9,7 @@ The Settings window. It runs as its own process, `tohru-settings`, started on de
 | `settings.plm` | The scene: a window titled "Tohru Settings" with app ID `dev.tohru.Settings`, asking for 760×640 px. Permission: `say:tohru`. The process quits when `settings_open` becomes false |
 | `state.plm` | Navigation facts, the search text, the category and row models (up to 15 rows) and the `settings_*` events |
 | `window.plm` | The layout: a 220 px sidebar, search, page heading and rows, laid out at whatever size the window is given (rows between 300 and 760 px wide) |
-| `corner-size.plm`, `corner-size.luau` | The corner size editor, opened from the Appearance page's Corner size row |
+| `corner-size.luau` | The corner size editor's draft and apply; the field opens inside the Corner size row (`window.plm`) |
 | `controller.luau` | Pages, rows, search, history and toggling settings |
 | `settings.luau` | Entry logic: starts both modules and tells the bar about each change |
 
@@ -24,7 +24,7 @@ The Settings window. It runs as its own process, `tohru-settings`, started on de
 | Page | Rows |
 |---|---|
 | Bar | Mooncoil mark, System information button, About button (switches), Outputs (shows `bar.preferred_output`, not editable) |
-| Appearance | Screen corners (switch), Corner size (activating opens a field below the list; Enter applies 1 to 100 and closes it, Escape cancels), Palette (activating cycles through the eight palettes) |
+| Appearance | Screen corners (switch), Corner size (activating opens a field inside the row; Enter applies 1 to 100 and closes it, Escape cancels), Palette (activating cycles through the eight palettes) |
 | System | The shell and its Pleamar version |
 
 Each row says where its value comes from: saved in `config.toml`, Nix managed, or a temporary runtime override of a Nix-managed value.

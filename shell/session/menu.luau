@@ -15,6 +15,7 @@ local function clear()
 end
 local function close()
     clear()
+    set_error("")
     fact.open = false
 end
 local function execute(action)

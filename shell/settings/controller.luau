@@ -77,7 +77,7 @@ return function(applied, publish_corner)
              value=snapshot["appearance.corners"].value, editable=true, managed=snapshot["appearance.corners"].managed,
              temporary=snapshot["appearance.corners"].runtime_override},
             {page=2, title="Corner size", detail=tostring(snapshot["appearance.corner_size"].value) .. " logical pixels · Activate to edit",
-             editable=true, choice=true, operation="corner_size"},
+             editable=true, choice=true, corner=true, operation="corner_size"},
             {page=2, key="appearance.palette", title="Palette", choice=true,
              detail=choice_detail(snapshot["appearance.palette"]), editable=true,
              managed=snapshot["appearance.palette"].managed, temporary=snapshot["appearance.palette"].runtime_override},
@@ -185,6 +185,9 @@ return function(applied, publish_corner)
         if row.operation == "shortcut_configure" then query_shortcuts("configure"); return end
         if row.operation == "corner_size" then
             cancel_edit()
+            text.settings_corner_size_edit=tostring(snapshot["appearance.corner_size"].value)
+            text.settings_ui_error=""
+            fact.settings_selected=index
             fact.settings_corner_editing=true
             return
         end
