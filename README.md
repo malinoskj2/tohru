@@ -17,7 +17,7 @@
   <b>A glassy Linux Wayland desktop shell, written as <a href="https://github.com/k4ditano/pleamar">Pleamar</a> scenes.</b>
 </p>
 
-Tohru (透, "clear, passing through") is a bar, its popups and the rest of a desktop shell, built from `.plm` scene files, Luau logic and WGSL shaders and run by a patched build of Pleamar 0.7.27. An optional Hyprland plugin adds window effects.
+Tohru (透, "clear, passing through") is a bar, its popups and the rest of a desktop shell, built from `.plm` scene files, Luau logic and WGSL shaders and run by a patched build of Pleamar 0.8.13. An optional Hyprland plugin adds window effects.
 
 ## What's in it
 
