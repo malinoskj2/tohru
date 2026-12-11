@@ -1,5 +1,5 @@
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index 03f6542..2e8e00a 100644
+index 03f6542..f5b8ed0 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
 @@ -2998,6 +2998,14 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
@@ -8,7 +8,7 @@ index 03f6542..2e8e00a 100644
          crate::tohru_lock::held();
 +        // READY is sent only after ext-session-lock confirms ownership. systemctl start
 +        // may now complete; merely accepting a lock request never sends readiness.
-+        if std::env::var_os("TOHRU_LOCKER").is_some() {
++        if crate::tohru_lock::locker() {
 +            let _ = std::process::Command::new("timeout").args(["3", "tohru-session-action", "confirmed"]).status();
 +            if std::env::var_os("NOTIFY_SOCKET").is_some() {
 +                let _ = std::process::Command::new("timeout").args(["2", "systemd-notify", "--ready"]).status();

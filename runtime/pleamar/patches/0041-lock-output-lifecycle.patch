@@ -1,5 +1,5 @@
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index 2e8e00a..2856213 100644
+index f5b8ed0..0959f69 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
 @@ -1650,6 +1650,12 @@ impl Dispatch2<WpFractionalScaleV1, State> for ScaleFor {
@@ -7,7 +7,7 @@ index 2e8e00a..2856213 100644
                  p.scale = scale;
              }
 +            if let Some(c) = LOCKS.get()
-+                && let Ok(mut engaged) = c.engaged.lock()
++                && let mut engaged = c.engaged.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 +                && let Some(face) = engaged.as_mut().and_then(|lock| lock.faces.iter_mut().find(|f| f.id == self.0))
 +            {
 +                face.scale = scale;
@@ -82,10 +82,10 @@ index 2e8e00a..2856213 100644
      fn configure(
          &mut self,
 diff --git a/src/render.rs b/src/render.rs
-index 7a1cd73..d57cee6 100644
+index b8bf8e4..528eff1 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1687,9 +1687,13 @@ pub fn run(
+@@ -1688,9 +1688,13 @@ pub fn run(
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }

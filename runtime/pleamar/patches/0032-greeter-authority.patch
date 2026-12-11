@@ -88,10 +88,21 @@ index 87d32f3..099ff39 100644
                          continue;
                      }
 diff --git a/src/render.rs b/src/render.rs
-index 77dc159..4c2159e 100644
+index 8cd37e7..7c14b3a 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1648,8 +1648,8 @@ pub fn run(
+@@ -1553,8 +1553,8 @@ pub fn run(
+                         println!("render · surface {} on {} · {}×{} · scale {} · {:.0} Hz{which}", n.id, n.name, n.size.0, n.size.1, n.scale, n.mhz as f32 / 1000.0);
+                     }
+                     // A film has nobody to read it; a lock screen is not told (`describe`).
+-                    // Nor is the locker: anything on the accessibility bus could press its zones.
+-                    if !crate::platform::film::on() && !crate::tohru_lock::locker() && scene.surfaces.get(n.view.surface).is_some_and(|f| !f.lock_screen) {
++                    // Nor are the locker and the greeter: anything on the accessibility bus could press their zones.
++                    if !crate::platform::film::on() && !crate::tohru_lock::locker() && !crate::tohru_greeter::greeter() && scene.surfaces.get(n.view.surface).is_some_and(|f| !f.lock_screen) {
+                         screen_readers.add(n.id, &n.name, &op.to_self);
+                     }
+                     sheets.push(g.sheet(*n, size));
+@@ -1649,8 +1649,8 @@ pub fn run(
                              ed.cursor = value.len();
                              ed.anchor = value.len();
                          }
@@ -102,7 +113,7 @@ index 77dc159..4c2159e 100644
                              crate::tohru_lock::zero(&mut texts[i]);
                          }
                          texts[i] = value;
-@@ -3020,9 +3020,11 @@ pub fn run(
+@@ -3021,9 +3021,11 @@ pub fn run(
                          continue;
                      }
                  }
@@ -116,7 +127,7 @@ index 77dc159..4c2159e 100644
                  if guarded && texts[k].capacity() < 512 {
                      let mut roomy = String::with_capacity(1024);
                      roomy.push_str(&texts[k]);
-@@ -3041,15 +3043,19 @@ pub fn run(
+@@ -3042,15 +3044,19 @@ pub fn run(
                          continue;
                      }
                      KeyOutcome::Submitted if guarded => {
@@ -139,7 +150,7 @@ index 77dc159..4c2159e 100644
                          continue;
                      }
                      KeyOutcome::Submitted => {
-@@ -8107,10 +8113,10 @@ fn word_right(t: &str, b: usize) -> usize {
+@@ -8108,10 +8114,10 @@ fn word_right(t: &str, b: usize) -> usize {
      t.len()
  }
  

@@ -227,7 +227,7 @@ index e650f62..1fd9237 100644
  /// shared memory: one pixel in nine, no colour off by more than three levels; or the same but where the
  /// scene painted itself (`ours`), when that leaves more than half to tell by (#125). The card counts and
 diff --git a/src/render.rs b/src/render.rs
-index 4b2ded6..9459f2b 100644
+index 6ce1cf2..1953711 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -5408,6 +5408,8 @@ pub fn run(

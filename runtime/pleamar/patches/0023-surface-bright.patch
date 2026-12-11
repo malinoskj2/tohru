@@ -82,9 +82,18 @@ index 383b7a1..b018c31 100644
          if let Some(c) = p.get_mut("size") {
              // `size: full, 36`: the whole width of the monitor; `full, full`, all of it.
 diff --git a/src/language/stamp.rs b/src/language/stamp.rs
-index c7358c5..499a14e 100644
+index c7358c5..d34aa36 100644
 --- a/src/language/stamp.rs
 +++ b/src/language/stamp.rs
+@@ -401,7 +401,7 @@ impl<'a> Compiler<'a> {
+             gestures.len(), pose.len(), postures.len(), rules.len(), surfaces.len(), attachments.len(), shaders.len(), blur_values.len(), popups.len(),
+             models.len(), translations.len(), text_versions.len(), plugins.len(), services.len(), spans.len(), copy_rules.len(), pages.len(), twin_of.len(),
+             self.pending_surfaces.len(), self.pending_levels.len(), self.pending_reserves.len(), self.pending_zooms.len(), self.pending_margins.len(),
+-            self.pending_keyboards.len(), self.pending_rates.len(), self.pending_anchors.len(), self.pending_screens.len(), self.hint_at.len(),
++            self.pending_keyboards.len(), self.pending_brights.len(), self.pending_rates.len(), self.pending_anchors.len(), self.pending_screens.len(), self.hint_at.len(),
+             self.errors.len(), self.declared.len(), self.used.borrow().len(), self.open_pages.len(), self.page_defs.len(), self.translations.len(),
+             self.instance_children.len(), self.groups.len(), self.zparents.len(), self.under.len(), self.scopes.len(), self.unrequested.borrow().len(),
+             self.hiding_noted.borrow().len(), self.extra_noted.borrow().len(), self.twice_noted.borrow().len(),
 @@ -432,7 +432,7 @@ impl<'a> Compiler<'a> {
          let Compiler {
              e: _, auto_window, group_depth, hint_names: _, hint_at: _, type_index: _, generated: _, scrolls: _, row_scrolls: _, pending_surfaces: _,
@@ -108,7 +117,7 @@ index 98c96d1..6c0d468 100644
      ("blur", &["passes", "values", "reach"]),
      ("shape", &["rotate", "stroke", "color", "opacity", "blend", "glass", "lens", "shine", "refraction", "dispersion", "dome", "ripple", "frost", "smoke", "milk", "tint", "vivid", "mirror", "highlight", "active", "show", "cursor", "carries", "carry_icon", "grow", "label", "agent", "role", "value", "checked", "selected", "handle", "yields", "place"]),
 diff --git a/src/render.rs b/src/render.rs
-index 9459f2b..4c44d46 100644
+index 1953711..930bea2 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -6383,8 +6383,8 @@ pub fn run(

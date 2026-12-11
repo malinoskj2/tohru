@@ -1,3 +1,6 @@
+Portable compositor reports. With this patch a workspace id is its report
+order, so upstream 043b34b's per-monitor workspace choice never applies.
+
 diff --git a/src/language/vocabulary.rs b/src/language/vocabulary.rs
 index 939c67c..b94e7d3 100644
 --- a/src/language/vocabulary.rs

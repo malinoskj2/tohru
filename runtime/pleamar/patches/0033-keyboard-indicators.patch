@@ -81,10 +81,10 @@ index 099ff39..03f6542 100644
  }
  
 diff --git a/src/render.rs b/src/render.rs
-index 4c2159e..7a1cd73 100644
+index 7c14b3a..b8bf8e4 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1991,6 +1991,23 @@ pub fn run(
+@@ -1992,6 +1992,23 @@ pub fn run(
                          send(ToNest::HostFocus(yes));
                      }
                  }

@@ -1,3 +1,8 @@
+Tohru lock authority. The locker takes no orders: it refuses --say, does not
+reload its scene, and is not registered with the accessibility bridge
+(upstream 313d8cc), so nothing on the accessibility bus can read the lock tree
+or press its zones.
+
 diff --git a/src/lib.rs b/src/lib.rs
 index f5b1874..b0bf883 100644
 --- a/src/lib.rs
@@ -119,7 +124,7 @@ index dbcd118..87d32f3 100644
      }
      fn configure(
 diff --git a/src/render.rs b/src/render.rs
-index 4c44d46..77dc159 100644
+index 930bea2..8cd37e7 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -631,6 +631,7 @@ pub fn run(
@@ -130,7 +135,17 @@ index 4c44d46..77dc159 100644
      let mut uniforms = [0f32; N_UNIFORMS];
      let mut size = (720.0f32, 224.0f32);
      // If `--record` was asked for, the header is written once.
-@@ -1647,6 +1648,10 @@ pub fn run(
+@@ -1552,7 +1553,8 @@ pub fn run(
+                         println!("render · surface {} on {} · {}×{} · scale {} · {:.0} Hz{which}", n.id, n.name, n.size.0, n.size.1, n.scale, n.mhz as f32 / 1000.0);
+                     }
+                     // A film has nobody to read it; a lock screen is not told (`describe`).
+-                    if !crate::platform::film::on() && scene.surfaces.get(n.view.surface).is_some_and(|f| !f.lock_screen) {
++                    // Nor is the locker: anything on the accessibility bus could press its zones.
++                    if !crate::platform::film::on() && !crate::tohru_lock::locker() && scene.surfaces.get(n.view.surface).is_some_and(|f| !f.lock_screen) {
+                         screen_readers.add(n.id, &n.name, &op.to_self);
+                     }
+                     sheets.push(g.sheet(*n, size));
+@@ -1647,6 +1649,10 @@ pub fn run(
                              ed.cursor = value.len();
                              ed.anchor = value.len();
                          }
@@ -141,7 +156,7 @@ index 4c44d46..77dc159 100644
                          texts[i] = value;
                      }
                      None => eprintln!("render · I don't know the text '{name}'"),
-@@ -1682,6 +1687,10 @@ pub fn run(
+@@ -1682,6 +1688,10 @@ pub fn run(
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }
@@ -152,7 +167,7 @@ index 4c44d46..77dc159 100644
                  }
                  ToRender::PopupClosed(k) => {
                      // They have clicked outside: first what was painting in it is released, then it.
-@@ -2767,8 +2776,8 @@ pub fn run(
+@@ -2767,8 +2777,8 @@ pub fn run(
              let k = ed.field;
              let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
              last_key = crate::clock::now();
@@ -163,7 +178,7 @@ index 4c44d46..77dc159 100644
              }
          }
          let mut submitted: Vec<usize> = Vec::new();
-@@ -3011,16 +3020,38 @@ pub fn run(
+@@ -3011,16 +3021,38 @@ pub fn run(
                          continue;
                      }
                  }
@@ -203,7 +218,7 @@ index 4c44d46..77dc159 100644
                      KeyOutcome::Submitted => {
                          // The key that sends is still a key the logic hears go down —once, and
                          // up when let go—, before the submit: `held("Return")` is true at the
-@@ -5354,7 +5385,11 @@ pub fn run(
+@@ -5354,7 +5386,11 @@ pub fn run(
          // The lock ones are not put up: they are engaged when their `open:` becomes
          // true and removed when it stops being so. When removing them, first what was
          // being painted on them is released and then them, like a popup.
@@ -216,7 +231,7 @@ index 4c44d46..77dc159 100644
          // The copies of a lock with `screens: each` are asked all together: every monitor gets
          // its own copy's face when the lock is engaged. Only once it is really asked: a scene
          // that starts locked asks before the Wayland side is ready, and it was taken as asked
-@@ -5369,9 +5404,17 @@ pub fn run(
+@@ -5369,9 +5405,17 @@ pub fn run(
              .collect();
          if !starting.is_empty() && locks.is_empty() && crate::platform::lock_screen(starting.clone()) {
              locks.extend(starting.iter().map(|(k, _)| *k));
@@ -234,7 +249,7 @@ index 4c44d46..77dc159 100644
              if !wants && was {
                  locks.retain(|x| *x != k);
                  sheets.retain(|l| !(l.view.surface == k && l.view.popup.is_none()));
-@@ -5384,6 +5427,10 @@ pub fn run(
+@@ -5384,6 +5428,10 @@ pub fn run(
                  if let Some(h) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                      facts[h] = 0.0;
                  }
@@ -245,7 +260,7 @@ index 4c44d46..77dc159 100644
              }
          }
          let open = |k: usize| scene.surfaces.get(k).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
-@@ -5801,7 +5848,7 @@ pub fn run(
+@@ -5801,7 +5849,7 @@ pub fn run(
              // The input method is told which field is being written in and where its
              // cursor is on its surface, so that its window opens beside it.
              let ime = editing.as_ref().and_then(|e| {
@@ -254,7 +269,7 @@ index 4c44d46..77dc159 100644
                  let c = f.caret?;
                  let (origin, z) = sheets.iter().filter(|s| s.open).map(|s| (s.view.bounds(), s.zoom)).find(|(b, _)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3]).map_or(((0.0, 0.0), 1.0), |(b, z)| ((b[0], b[1]), z));
                  // In the system's measure: with a zoom, that many times further and bigger.
-@@ -8060,6 +8107,21 @@ fn word_right(t: &str, b: usize) -> usize {
+@@ -8060,6 +8108,21 @@ fn word_right(t: &str, b: usize) -> usize {
      t.len()
  }
  
@@ -276,7 +291,7 @@ index 4c44d46..77dc159 100644
  /// The field being typed into: which text, where the cursor is and from where it was
  /// selected. In bytes, always on the boundary of a letter.
  struct Editing {
-@@ -10151,6 +10213,21 @@ mod selection_tests {
+@@ -10151,6 +10214,21 @@ mod selection_tests {
          assert_eq!(s, "");
      }
  

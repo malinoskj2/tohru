@@ -80,7 +80,7 @@ index 2ab30a1..e650f62 100644
              return false;
          };
 diff --git a/src/render.rs b/src/render.rs
-index ac0b960..4b2ded6 100644
+index ac0b960..6ce1cf2 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -605,6 +605,8 @@ pub fn run(
@@ -160,8 +160,8 @@ index ac0b960..4b2ded6 100644
 +            let due = Duration::from_secs_f64(750.0 / l.pace_mhz() as f64);
 +            let waiting = in_flight.iter().find(|f| f.0 == l.id && crate::clock::since(f.1) < Duration::from_millis(100)).copied();
 +            let goes_ahead = waiting.is_some_and(|f| crate::clock::since(f.1) >= due && !ahead.contains(&f));
-+            let paced = others && waits_for_its_last_frame(l.pace_mhz(), lead_mhz);
-+            if paced && l.open && waiting.is_some() && !goes_ahead {
++            let slower_monitor = others && waits_for_its_last_frame(l.pace_mhz(), lead_mhz);
++            if slower_monitor && l.open && waiting.is_some() && !goes_ahead {
                  if !owed.contains(&l.id) {
                      owed.push(l.id);
                  }
@@ -170,7 +170,7 @@ index ac0b960..4b2ded6 100644
                  }
              }
 -            if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
-+            if was_painted && paced && goes_ahead {
++            if was_painted && slower_monitor && goes_ahead {
 +                ahead.extend(waiting);
 +            } else if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
                  in_flight.retain(|f| f.0 != l.id);
