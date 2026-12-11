@@ -85,7 +85,7 @@ export function changes(a: Frame, b: Frame, channel = 2) {
 export class Unsettled extends Error {}
 
 export async function settle(grab: () => Promise<Frame>, options: SettleOptions = {}): Promise<Settled> {
-  const { min = 0, from, change = 2000, still = false, target, frames = 3, interval = 100, tolerance = 0, channel = 10, timeout = 15_000, signal } = options;
+  const { min = 0, from, change = 5000, still = false, target, frames = 3, interval = 100, tolerance = 0, channel = 10, timeout = 15_000, signal } = options;
   const started = Date.now();
   const wait = (ms: number) => ms > 0 ? delay(ms, undefined, { signal }) : Promise.resolve();
   await wait(min);

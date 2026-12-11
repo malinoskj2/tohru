@@ -53,3 +53,13 @@ test("defaultJobs scales with CPUs up to four", () => {
   assert.equal(defaultJobs(8), 2);
   assert.equal(defaultJobs(64), 4);
 });
+
+test("the picked calendar day is never today's cell, which would draw nothing new", async () => {
+  const { pickedCell } = await import("../../tools/component-shots/components.ts");
+  assert.equal(pickedCell(new Date(2026, 11, 17, 12)), 19);
+  assert.equal(pickedCell(new Date(2026, 11, 11, 12)), 18);
+  for (let day = 1; day <= 31; day++) {
+    const now = new Date(2026, 11, day, 12);
+    assert.notEqual(pickedCell(now), new Date(2026, 11, 1).getDay() + day - 1);
+  }
+});

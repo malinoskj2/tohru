@@ -42,3 +42,10 @@ test("enter leaves the wallpaper alone within a phase and resets with the compon
   assert.deepEqual(calls, [["reset", ignore]]);
 });
 
+
+test("punch blanks ignored areas relative to the grabbed box", async () => {
+  const { punch } = await import("../../tools/component-shots/main.ts");
+  const frame = { width: 3, height: 2, pixels: Buffer.alloc(18, 9) };
+  punch(frame, { x: 10, y: 20, w: 3, h: 2 }, [{ x: 12, y: 21, w: 5, h: 5 }, { x: 0, y: 0, w: 4, h: 4 }]);
+  assert.deepEqual([...frame.pixels], [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 0, 0, 0]);
+});

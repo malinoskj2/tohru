@@ -49,6 +49,12 @@ const water = (name: string) => name in WATER ? { ignore: [WATER[name as keyof t
 // Toasts keep shifting by a dozen levels while they are shown.
 const TOASTS = { channel: 18 };
 
+// A month-grid cell (Sunday-first, starting at the week of the 1st) that is not today's: picking today draws nothing new.
+export function pickedCell(now = new Date()) {
+  const today = new Date(now.getFullYear(), now.getMonth(), 1).getDay() + now.getDate() - 1;
+  return today === 18 ? 19 : 18;
+}
+
 async function panel(s: Session, name: string, ...events: string[]) {
   await s.step(`open ${name}`, () => s.tohru("panel", "open", name));
   for (const event of events) await s.step(event, () => s.say("tohru", `emit ${event}`));
@@ -242,7 +248,7 @@ export const COMPONENTS: Component[] = [
     // Without audio the unfolded panel is a slim, dark "Waiting for audio" strip against the dark top of the wallpaper.
     { audio: true, minChanged: 800 }),
   C("panel-calendar", "Panels", "Calendar: the month at a glance.", (s) => panel(s, "calendar")),
-  C("panel-calendar-day", "Panels", "Calendar with a day picked.", (s) => panel(s, "calendar", "calendar_day 18")),
+  C("panel-calendar-day", "Panels", "Calendar with a day picked.", (s) => panel(s, "calendar", `calendar_day ${pickedCell()}`)),
   C("panel-network", "Panels", "Network: the active connection and its signal.", (s) => panel(s, "network")),
   C("panel-network-wifi", "Panels", "Network, listing nearby Wi-Fi networks.", (s) => panel(s, "network", "network_open_view 0")),
   C("panel-network-ethernet", "Panels", "Network, on the wired connections view.", (s) => panel(s, "network", "network_open_view 0", "network_view 1")),

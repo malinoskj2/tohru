@@ -305,13 +305,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   async frame(box: Box = SCREEN, ignore: Box[] = [], env = this.env): Promise<Frame> {
     const out = await run(["grim", "-t", "ppm", "-g", `${box.x},${box.y} ${box.w}x${box.h}`, "-"], env, 20_000, true);
     if (out.code) throw new Error(`grim failed (${out.code}): ${out.stderr.trim().slice(0, 300)}`);
-    const frame = parsePpm(out.stdout);
-    for (const hole of ignore) {
-      const x0 = Math.max(0, hole.x - box.x), x1 = Math.min(frame.width, hole.x + hole.w - box.x);
-      for (let y = Math.max(0, hole.y - box.y); y < Math.min(frame.height, hole.y + hole.h - box.y); y++)
-        if (x1 > x0) frame.pixels.fill(0, (y * frame.width + x0) * 3, (y * frame.width + x1) * 3);
-    }
-    return frame;
+    return punch(parsePpm(out.stdout), box, ignore);
   }
 
   // Waits until the screen stops changing; `from` (the screen before an action) makes it first wait for that action to show.
@@ -342,7 +336,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
                "fact ai_listening false", "fact ai_voice_failed false"),
     ]);
     // Below the bar, whose clock would otherwise keep the screen from ever matching the bare desktop.
-    await this.settle("reset", { box: BELOW_BAR, min: 100, frames: 4, target: this.bare && crop(this.bare, BELOW_BAR), ignore });
+    await this.settle("reset", { box: BELOW_BAR, min: 100, frames: 4, target: this.bare && punch(crop(this.bare, BELOW_BAR), BELOW_BAR, ignore), ignore });
   }
 
   // The area that differs from the bare desktop, below the bar (whose clock ticks).
@@ -505,6 +499,16 @@ export async function contactSheet(out: string, shots: { component: Component; f
 }
 
 type Phase = { phase?: string };
+
+// Blanks the ignored areas of a frame taken from `box`, so they always compare equal.
+export function punch(frame: Frame, box: Box, ignore: Box[]): Frame {
+  for (const hole of ignore) {
+    const x0 = Math.max(0, hole.x - box.x), x1 = Math.min(frame.width, hole.x + hole.w - box.x);
+    for (let y = Math.max(0, hole.y - box.y); y < Math.min(frame.height, hole.y + hole.h - box.y); y++)
+      if (x1 > x0) frame.pixels.fill(0, (y * frame.width + x0) * 3, (y * frame.width + x1) * 3);
+  }
+  return frame;
+}
 
 // Readies the session for a component. The previous component's waiting rules are dropped first, and the wallpaper's
 // phase is only recorded once the switch has finished, so a failed switch is tried again rather than skipped.
