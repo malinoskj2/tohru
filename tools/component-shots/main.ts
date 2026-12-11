@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:net";
 import { randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -10,6 +10,8 @@ import { COMPONENTS, type Component } from "./components.ts";
 
 import { Processes, interruptible, run, signal, sleep, withSignals } from "./lifecycle.ts";
 import { gallery } from "./gallery.ts";
+import { defaultJobs, plan } from "./jobs.ts";
+import { parsePpm, settle, type Frame, type SettleOptions } from "./settle.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const WIDTH = 1920;
@@ -28,10 +30,20 @@ const { values: args } = parseArgs({
     audio: { type: "boolean", default: Boolean(process.env.AGENT_SANDBOX_INSTANCE) },
     compositor: { type: "string" },
     look: { type: "string", default: "/run/host-hypr" },
+    jobs: { type: "string" },
+    sessions: { type: "boolean" },
   },
+  allowNegative: true,
 });
 
+// Hyprland's IPC sockets live at <runtime>/hypr/<62-character signature>/.socket2.sock, within the 107-byte Unix path limit
+// only from a short base; a long TMPDIR (an agent's scratch directory) makes Hyprland abort at startup.
+const SCRATCH = join(tmpdir(), "tcs-XXXXXX/run/hypr").length + 77 <= 107 ? tmpdir() : "/tmp";
+
 type Box = { x: number; y: number; w: number; h: number };
+const SCREEN: Box = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+
+type Step = SettleOptions & { box?: Box; ignore?: Box[] };
 
 async function must(argv: string[], env: NodeJS.ProcessEnv, timeout?: number) {
   const result = await run(argv, env, timeout);
@@ -39,27 +51,32 @@ async function must(argv: string[], env: NodeJS.ProcessEnv, timeout?: number) {
   return result.stdout;
 }
 
-async function until<T>(label: string, check: () => Promise<T | undefined | null | false>, timeout = 30_000): Promise<T> {
+async function until<T>(label: string, check: () => Promise<T | undefined | null | false>, timeout = 30_000, interval = 100): Promise<T> {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     signal.throwIfAborted();
     const value = await check();
     if (value) return value;
-    await sleep(250);
+    await sleep(interval);
   }
   throw new Error("timed out waiting for " + label);
 }
 
 export class Session {
-  scratch = mkdtempSync(join(tmpdir(), "tcs-"));
+  scratch = mkdtempSync(join(SCRATCH, "tcs-"));
   home = join(this.scratch, "home");
   logs = join(this.scratch, "logs");
   procs: Processes;
   env: NodeJS.ProcessEnv = {};
   images = mkdtempSync(join(ROOT, ".tmp", "component-images-"));
   baseline = join(this.images, "baseline.png");
+  bare?: Frame;
   chats = new Map<string, string>();
   audio = false;
+  streamsWanted: boolean;
+  // The running component's ignored areas and channel tolerance, applied to every wait.
+  defaults: Step = {};
+  trace: string[] = [];
   kind = args.compositor ?? (process.env.PATH?.split(":").some((dir) => existsSync(join(dir, "Hyprland"))) ? "hyprland" : "sway");
   private bus!: ReturnType<typeof connect>;
   private closers: (() => unknown)[] = [];
@@ -68,10 +85,11 @@ export class Session {
   runtime: string;
   private icons: string | undefined;
 
-  constructor(pkg: string, runtime: string, icons: string | undefined) {
+  constructor(pkg: string, runtime: string, icons: string | undefined, streams = true) {
     this.pkg = pkg;
     this.runtime = runtime;
     this.icons = icons;
+    this.streamsWanted = streams;
     mkdirSync(this.logs);
     this.procs = new Processes(this.logs);
   }
@@ -175,6 +193,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     const { SWAYSOCK: _, PLEAMAR_GENERIC: __, ...rest } = sway;
     procs.start(`${name}-hyprland`, ["Hyprland", "--config", config], rest);
     const instance = await until(`${name} Hyprland`, async () => {
+      if (!procs.alive(`${name}-hyprland`)) throw new Error(`Hyprland exited at startup: ${this.logTail(`${name}-hyprland`)}`);
       try {
         const rows = JSON.parse((await run(["hyprctl", "instances", "-j"], rest)).stdout) as { instance: string; wl_socket: string }[];
         return rows.find((row) => row.instance && row.wl_socket);
@@ -187,15 +206,38 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     return hypr;
   }
 
+  private logTail(name: string) {
+    try {
+      return readFileSync(join(this.logs, `${name}.log`), "utf8").trim().split("\n").slice(-4).join(" | ").slice(-600);
+    } catch {
+      return "no log";
+    }
+  }
+
+  private async windows(): Promise<number> {
+    if (this.env.HYPRLAND_INSTANCE_SIGNATURE) {
+      const clients = await run(["hyprctl", "-j", "clients"], this.env);
+      return clients.code ? -1 : (JSON.parse(clients.stdout) as unknown[]).length;
+    }
+    const tree = await run(["swaymsg", "-t", "get_tree"], this.env);
+    return tree.code ? -1 : (tree.stdout.match(/"app_id": "foot"/g) ?? []).length;
+  }
+
   private async workspaceWindows() {
     if ((await run(["sh", "-c", "command -v foot"], this.env)).code) return;
     const hypr = Boolean(this.env.HYPRLAND_INSTANCE_SIGNATURE);
+    let count = await this.windows();
     for (const ws of [2, 3, 5, 1]) {
       if (hypr) await run(["hyprctl", "eval", `hl.dispatch(hl.dsp.focus({ workspace = ${ws} }))`], this.env);
       else await run(["swaymsg", `workspace ${ws}`], this.env);
-      await sleep(300);
-      if (ws !== 1) this.procs.start(`window-${ws}`, ["foot", "sleep", "infinity"], this.env);
-      await sleep(700);
+      if (ws === 1) break;
+      this.procs.start(`window-${ws}`, ["foot", "sleep", "infinity"], this.env);
+      const before = count;
+      // Each window must map before the next workspace takes focus, or it opens there instead.
+      count = await until(`a window on workspace ${ws}`, async () => {
+        const now = await this.windows();
+        return now > before && now;
+      }, 15_000);
     }
   }
 
@@ -223,7 +265,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       const status = await this.tohru("status", "--json");
       return status.code === 0 && status.stdout.trim().startsWith("{");
     }, 60_000);
-    if (this.audio) await this.streams();
+    if (this.audio && this.streamsWanted) await this.streams();
     await until("the tray watcher", () => interruptible(startTray(() => ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!))).catch(() => undefined), 30_000);
     await this.setWallpaper("dusk-harbor");
   }
@@ -238,26 +280,61 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     await sleep(1000);
   }
 
+  // Done when the middle of the screen, clear of the bar and panels, shows the wallpaper image itself.
   async setWallpaper(name: string) {
+    this.bare = undefined;
+    await this.reset();
+    const middle = { x: 200, y: 300, w: 1520, h: 600 };
+    const image = await run(["magick", this.wallpaper(name), "-crop", `${middle.w}x${middle.h}+${middle.x}+${middle.y}`, "+repage", "ppm:-"], this.env, 30_000, true);
+    if (image.code) throw new Error(`magick could not read the ${name} wallpaper: ${image.stderr.trim().slice(0, 300)}`);
     await until("the wallpaper owner", async () =>
       (await run([join(this.pkg, "bin/tohru-wallpaper"), "apply", this.env.TCS_OUTPUT!, this.wallpaper(name)], this.env)).code === 0, 30_000);
-    await sleep(3500);
+    await this.settle(`wallpaper ${name}`, { box: middle, target: parsePpm(image.stdout), tolerance: 500, frames: Infinity, timeout: 20_000 });
     await this.reset();
+    this.bare = await this.frame();
     await this.grab(this.env, this.baseline);
+  }
+
+  async frame(box: Box = SCREEN, ignore: Box[] = [], env = this.env): Promise<Frame> {
+    const out = await run(["grim", "-t", "ppm", "-g", `${box.x},${box.y} ${box.w}x${box.h}`, "-"], env, 20_000, true);
+    if (out.code) throw new Error(`grim failed (${out.code}): ${out.stderr.trim().slice(0, 300)}`);
+    const frame = parsePpm(out.stdout);
+    for (const hole of ignore) {
+      const x0 = Math.max(0, hole.x - box.x), x1 = Math.min(frame.width, hole.x + hole.w - box.x);
+      for (let y = Math.max(0, hole.y - box.y); y < Math.min(frame.height, hole.y + hole.h - box.y); y++)
+        if (x1 > x0) frame.pixels.fill(0, (y * frame.width + x0) * 3, (y * frame.width + x1) * 3);
+    }
+    return frame;
+  }
+
+  // Waits until the screen stops changing; `from` (the screen before an action) makes it first wait for that action to show.
+  async settle(label: string, step: Step & { env?: NodeJS.ProcessEnv } = {}) {
+    const { box, ignore, env, ...options } = { ...this.defaults, ...step };
+    const result = await settle(() => this.frame(box, ignore, env), { signal, ...options });
+    this.trace.push(`${label}: ${result.elapsed} ms, ${result.grabs} grabs${options.from && !result.changed ? ", no change" : ""}` +
+      (result.matchedTarget ? ", bare desktop" : ""));
+    return result.frame;
+  }
+
+  // Runs an action and waits for what it shows to settle.
+  async step(label: string, action: () => Promise<unknown>, options: Step = {}) {
+    const from = await this.frame(options.box, options.ignore ?? this.defaults.ignore);
+    await action();
+    return this.settle(label, { from, ...options });
   }
 
   grab(env: NodeJS.ProcessEnv, file: string) {
     return must(["grim", "-o", env.TCS_OUTPUT!, file], env);
   }
 
-  async reset() {
+  async reset(ignore: Box[] = []) {
     await Promise.all([
       this.tohru("panel", "close"), this.tohru("assistant", "close"), this.tohru("launcher", "close"),
       this.tohru("notifications", "close"), this.tohru("session", "close"),
       this.say("tohru", "emit assistant_menu_close", "fact osd_open false", "fact ai_streaming false", "fact ai_ready false",
                "fact ai_listening false", "fact ai_voice_failed false"),
     ]);
-    await sleep(1000);
+    await this.settle("reset", { min: 100, frames: 4, target: this.bare, ignore });
   }
 
   // The area that differs from the bare desktop, below the bar (whose clock ticks).
@@ -288,16 +365,17 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   }
 
   // A short-lived compositor of its own, for scenes that take over the whole session.
-  async isolated<T>(name: string, kind: string, body: (env: NodeJS.ProcessEnv, procs: Processes, root: string) => Promise<T>) {
+  async isolated<T>(name: string, kind: string, body: (env: NodeJS.ProcessEnv, procs: Processes, root: string, from: Frame) => Promise<T>) {
     // Hyprland appends its instance signature to XDG_RUNTIME_DIR for its Unix sockets.
-    const root = mkdtempSync(join(tmpdir(), "tc-"));
+    const root = mkdtempSync(join(SCRATCH, "tc-"));
     const procs = new Processes(this.logs);
     try {
       const env = await this.compositor(procs, { ...this.baseEnv(this.runDir(join(root, "run"))),
         DBUS_SESSION_BUS_ADDRESS: "unix:path=" + join(root, "no-bus"), DBUS_SYSTEM_BUS_ADDRESS: "unix:path=" + join(root, "no-bus") }, name, kind === "session" ? this.kind : kind);
+      const from = await this.frame(SCREEN, this.defaults.ignore, env);
       procs.start(`${name}-background`, ["swaybg", "-o", env.TCS_OUTPUT!, "-i", this.wallpaper("dusk-harbor"), "-m", "fill"], env);
-      await sleep(800);
-      return await body(env, procs, root);
+      const background = await this.settle(`${name} background`, { env, from });
+      return await body(env, procs, root, background);
     } finally {
       await procs.stop();
       await rm(root, { recursive: true, force: true });
@@ -418,37 +496,33 @@ export async function contactSheet(out: string, shots: { component: Component; f
              process.env, 300_000);
 }
 
-async function main() {
-  if (args.list) {
-    for (const c of COMPONENTS) console.log(`${c.name.padEnd(32)} ${c.group.padEnd(18)} ${c.description}`);
-    return;
-  }
-  const filters = args.only?.split(",").map((f) => f.trim()).filter(Boolean) ?? [];
-  const selected = COMPONENTS.filter((c) => !filters.length || filters.some((f) => c.name.includes(f)));
-  if (!args.package || !args.runtime) throw new Error("pass --package and --runtime; tools/component-shots.sh does this");
-  if (!selected.length) throw new Error(`no component matches --only ${args.only}; --list shows them`);
-  const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
-  mkdirSync(out, { recursive: true });
-  await mkdir(join(ROOT, ".tmp"), { recursive: true });
-  signal.throwIfAborted();
-  const s = new Session(resolve(args.package), resolve(args.runtime), args.icons && resolve(args.icons));
-  const done: { component: Component; file: string }[] = [];
-  const failed: { name: string; reason: string }[] = [];
+async function shoot(s: Session, index: number, group: Component[], out: string, captured: Map<Component, string>,
+                     failed: { name: string; reason: string }[], timings: string[]) {
+  const tag = `[${index}]`;
+  const log = (line: string) => {
+    timings.push(line);
+    appendFileSync(join(out, "timings.txt"), line + "\n");
+  };
+  const since = Date.now();
   try {
     await s.prepare();
     await s.start();
+    log(`${tag} startup ${((Date.now() - since) / 1000).toFixed(1)} s` + s.trace.map((line) => `\n      ${line}`).join(""));
     let phase: string | undefined;
-    for (const component of selected) {
+    for (const component of group) {
       const file = join(out, `${component.name}.png`);
-      process.stdout.write(`${component.name} … `);
+      const began = Date.now();
       let reason = "";
       for (let attempt = 0; attempt < 2; attempt++) {
+        const mark = s.trace.length;
         try {
           if (component.phase !== phase) {
             phase = component.phase;
             await s.setWallpaper(phase === "light" ? "pearl-morning" : "dusk-harbor");
           }
-          await s.reset();
+          s.defaults = {};
+          await s.reset(component.ignore);
+          s.defaults = { ignore: component.ignore, channel: component.channel };
           await component.run(s);
           if (component.capture) await component.capture(s, file);
           else await s.capture(component, file);
@@ -460,25 +534,59 @@ async function main() {
         } finally {
           if (!signal.aborted) await component.after?.(s).catch(() => {});
         }
+        log(`${tag} ${component.name}${attempt ? " (retry)" : ""} ${((Date.now() - began) / 1000).toFixed(1)} s` +
+          (reason ? ` FAILED: ${reason}` : "") + s.trace.slice(mark).map((line) => `\n      ${line}`).join(""));
         if (!reason) break;
       }
       if (reason) {
         failed.push({ name: component.name, reason });
-        console.log("FAILED: " + reason);
+        console.log(`${tag} ${component.name} FAILED: ${reason}`);
       } else {
-        done.push({ component, file });
-        console.log("ok");
+        captured.set(component, file);
+        console.log(`${tag} ${component.name} ok (${((Date.now() - began) / 1000).toFixed(1)} s)`);
       }
     }
   } catch (error) {
     signal.throwIfAborted();
     const reason = "the session failed: " + (error instanceof Error ? error.message : String(error));
-    console.error(reason);
-    for (const c of selected)
-      if (!done.some((d) => d.component === c) && !failed.some((f) => f.name === c.name)) failed.push({ name: c.name, reason });
+    console.error(`${tag} ${reason}`);
+    for (const c of group)
+      if (!captured.has(c) && !failed.some((f) => f.name === c.name)) failed.push({ name: c.name, reason });
   } finally {
     await s.stop();
   }
+}
+
+async function main() {
+  if (args.list) {
+    for (const c of COMPONENTS) console.log(`${c.name.padEnd(32)} ${c.group.padEnd(18)} ${c.description}`);
+    return;
+  }
+  const filters = args.only?.split(",").map((f) => f.trim()).filter(Boolean) ?? [];
+  const selected = COMPONENTS.filter((c) => !filters.length || filters.some((f) => c.name.includes(f)));
+  if (!selected.length) throw new Error(`no component matches --only ${args.only}; --list shows them`);
+  const jobs = args.jobs ? Number(args.jobs) : defaultJobs();
+  if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`--jobs takes a positive whole number, not ${args.jobs}`);
+  // A session takes seconds to start, so a short --only run without --jobs keeps a few components in each.
+  const groups = plan(selected, args.jobs ? jobs : Math.min(jobs, Math.ceil(selected.length / 6)));
+  if (args.sessions) return console.log(groups.length);
+  if (!args.package || !args.runtime) throw new Error("pass --package and --runtime; tools/component-shots.sh does this");
+  const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
+  mkdirSync(out, { recursive: true });
+  await mkdir(join(ROOT, ".tmp"), { recursive: true });
+  signal.throwIfAborted();
+  const captured = new Map<Component, string>();
+  const failed: { name: string; reason: string }[] = [];
+  const timings: string[] = [];
+  const started = Date.now();
+  const sessions = groups.map((group) => new Session(resolve(args.package!), resolve(args.runtime!), args.icons && resolve(args.icons),
+                                                     group.some((c) => c.audio)));
+  console.log(`${selected.length} components in ${groups.length} session${groups.length === 1 ? "" : "s"} (${groups.map((g) => g.length).join(", ")})`);
+  await Promise.all(groups.map((group, index) => shoot(sessions[index], index + 1, group, out, captured, failed, timings)));
+  const done = selected.flatMap((component) => captured.has(component) ? [{ component, file: captured.get(component)! }] : []);
+  failed.sort((a, b) => selected.findIndex((c) => c.name === a.name) - selected.findIndex((c) => c.name === b.name));
+  const session = (line: string) => Number(line.slice(1, line.indexOf("]")));
+  writeFileSync(join(out, "timings.txt"), timings.sort((a, b) => session(a) - session(b)).join("\n") + `\ntotal ${((Date.now() - started) / 1000).toFixed(1)} s\n`);
   if (done.length) await contactSheet(out, done).catch((error) => failed.push({ name: "all.png", reason: error.message }));
   const commit = (await run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], process.env)).stdout.trim();
   writeFileSync(join(out, "manifest.json"), JSON.stringify({

@@ -12,6 +12,7 @@ trap '' TERM INT
 echo "$$ $0" >> "$CAPTURE_TEST_DIR/children"
 case "$0" in
   */sway) touch "$XDG_RUNTIME_DIR/sway-ipc.test" "$XDG_RUNTIME_DIR/wayland-1";;
+  */grim) printf 'P6\n1 1\n255\n\\000\\000\\000'; exit 0;;
 esac
 exec sleep 60
 `;
@@ -34,18 +35,20 @@ await withSignals(async () => {
   }
 });
 `;
-for (const phase of ["startup", "isolated"]) {
-  test(`signal during ${phase} reaps every scope and stops further launches`, { timeout: 15_000 }, async () => {
+for (const [phase, jobs] of [["startup", 1], ["startup", 2], ["isolated", 1]]) {
+  // Each session's preparation starts seven wallpaper renders.
+  const expected = 7 * jobs;
+  test(`signal during ${phase}${phase === "startup" ? ` with ${jobs} session${jobs > 1 ? "s" : ""}` : ""} reaps every scope and stops further launches`, { timeout: 15_000 }, async () => {
     await mkdir(join(root, ".tmp"), { recursive: true });
     const temp = await mkdtemp(join(root, ".tmp", "cancel-test-"));
     const bin = join(temp, "bin");
     await mkdir(bin);
-    for (const name of ["magick", "sway", "swaybg", "outer", "lock", "unexpected"]) {
+    for (const name of ["magick", "sway", "swaybg", "grim", "outer", "lock", "unexpected"]) {
       await writeFile(join(bin, name), fixture, { mode: 0o755 });
     }
     const env = { ...process.env, CAPTURE_TEST_DIR: temp, PATH: bin + ":" + process.env.PATH };
     const args = phase === "startup"
-      ? [join(tool, "main.ts"), "--package", temp, "--runtime", "/unused", "--out", join(temp, "out")]
+      ? [join(tool, "main.ts"), "--package", temp, "--runtime", "/unused", "--out", join(temp, "out"), "--jobs", String(jobs)]
       : ["--input-type=module", "-e", isolated];
     const child = spawn(process.execPath, args, { cwd: root, env, stdio: ["ignore", "ignore", "pipe"] });
     let errors = "";
@@ -56,11 +59,11 @@ for (const phase of ["startup", "isolated"]) {
       let before = "";
       for (let i = 0; i < 500; ++i) {
         before = await children();
-        if (phase === "startup" ? before.split("\n").length === 7 : before.includes("/lock")) break;
+        if (phase === "startup" ? before.split("\n").length === expected : before.includes("/lock")) break;
         assert.equal(child.exitCode, null, errors);
         await delay(10);
       }
-      assert(phase === "startup" ? before.split("\n").length === 7 : before.includes("/lock"), errors);
+      assert(phase === "startup" ? before.split("\n").length === expected : before.includes("/lock"), errors);
       child.kill(phase === "startup" ? "SIGTERM" : "SIGINT");
       assert.equal(await exit, 130, errors);
       assert.equal(await children(), before, "more fixture processes started after cancellation");

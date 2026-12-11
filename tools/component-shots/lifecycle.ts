@@ -79,7 +79,9 @@ export class Processes {
 
 const commands = new Processes();
 
-export async function run(argv: string[], env: NodeJS.ProcessEnv, timeout = 20_000): Promise<{ code: number; stdout: string; stderr: string }> {
+export function run(argv: string[], env: NodeJS.ProcessEnv, timeout?: number, raw?: false): Promise<{ code: number; stdout: string; stderr: string }>;
+export function run(argv: string[], env: NodeJS.ProcessEnv, timeout: number | undefined, raw: true): Promise<{ code: number; stdout: Buffer; stderr: string }>;
+export async function run(argv: string[], env: NodeJS.ProcessEnv, timeout = 20_000, raw = false): Promise<{ code: number; stdout: string | Buffer; stderr: string }> {
   const child = commands.launch(argv[0], argv, { env, stdio: ["ignore", "pipe", "pipe"] });
   const terminate = () => { if (child.pid) signalGroup(child.pid, "SIGKILL"); };
   const timer = setTimeout(terminate, timeout);
@@ -93,14 +95,14 @@ export async function run(argv: string[], env: NodeJS.ProcessEnv, timeout = 20_0
         if (size > 16 << 20) { terminate(); throw new Error("Command output exceeded 16 MiB"); }
         chunks.push(buffer);
       }
-      return Buffer.concat(chunks).toString();
+      return Buffer.concat(chunks);
     };
     const [code, stdout, stderr] = await Promise.all([
       new Promise<number>(resolve => { child.once("close", code => resolve(code ?? 1)); }),
       collect(child.stdout), collect(child.stderr),
     ]);
     signal.throwIfAborted();
-    return { code, stdout, stderr };
+    return { code, stdout: raw ? stdout : stdout.toString(), stderr: stderr.toString() };
   } finally {
     clearTimeout(timer);
   }

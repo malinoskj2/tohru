@@ -27,15 +27,18 @@ Lock-screen scenes are read each time the locker starts. While `tohru dev` runs,
 
 ## Component screenshots
 
-`tools/component-shots.sh` photographs every user-facing component on a private compositor (Hyprland nested in a headless sway, using the desktop's `look.lua` when `/run/host-hypr` holds one, or plain sway with `--compositor sway`) with fake data (network, Bluetooth, media, tray, chats and notifications), and never touches the running desktop. It writes one PNG per component, named after it, plus `all.png`, a labelled contact sheet, a browsable `index.html` gallery and `manifest.json`:
+`tools/component-shots.sh` photographs every user-facing component on private compositors (Hyprland nested in a headless sway, using the desktop's `look.lua` when `/run/host-hypr` holds one, or plain sway with `--compositor sway`) with fake data (network, Bluetooth, media, tray, chats and notifications), and never touches the running desktop. It writes one PNG per component, named after it, plus `all.png`, a labelled contact sheet, a browsable `index.html` gallery, `manifest.json` and `timings.txt`:
 
 ```sh
 tools/component-shots.sh                               # everything, into .tmp/component-shots/<timestamp>/
 tools/component-shots.sh --only panel-,osd --out .tmp/selected-shots
+tools/component-shots.sh --jobs 1                      # one session instead of one per four CPUs (at most four)
 tools/component-shots.sh --list                        # component names, groups and descriptions
 ```
 
-`--only` takes comma-separated name fragments. The script builds the package and runtime from the checkout and runs under `gpu-run` unless a GPU lease is already held. It needs `node`, `sway`, `swaybg`, `grim`, `magick`, `dbus-daemon` and `python3` (for the polkit test stand-in) on `PATH`, and exits non-zero naming every component it could not capture.
+`--only` takes comma-separated name fragments. The components are split across `--jobs` independent sessions, each with its own compositor, D-Bus buses, configuration and runtime directory; components that build on shared state (the dragon review scene, the light wallpaper, the sound streams) stay together in one session. Each shot is taken once the screen stops changing rather than after a fixed delay, and a component whose screen never settles fails with the number of pixels still changing. The dragon keeps moving, so its shots still wait fixed times for each pose.
+
+The script builds the package, the runtime and the tools it needs (sway, swaybg, grim, ImageMagick, D-Bus, foot and a Python for the polkit stand-in) from the checkout's flake, so only `node` and, for the default mode, `Hyprland` must already be on `PATH`. It runs under one `gpu-run` lease sized for the number of sessions unless a GPU lease is already held, and exits non-zero naming every component it could not capture.
 
 ## A local runtime
 

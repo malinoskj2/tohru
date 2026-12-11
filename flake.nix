@@ -19,6 +19,7 @@
           default = tohru;
           inherit tohru;
           pleamar-runtime = tohru.runtime;
+          component-shots-tools = pkgs.callPackage ./nix/component-shots.nix { };
           tohru-voice-native = pkgs.callPackage ./nix/voice-native.nix { };
           tohru-youtube-extension = pkgs.callPackage ./nix/youtube-extension.nix { };
           tohru-youtube-native = pkgs.callPackage ./nix/youtube-native.nix { desktop = tohru.desktop; };
