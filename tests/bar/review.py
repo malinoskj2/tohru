@@ -15,7 +15,7 @@ def verify(root, runtime, evidence, env, start, say, expect, wait_for, icons_onl
         # Three affected bar-only SVG captures do not need calendar/scalar patch.
         scene.write_text('''scene BarIcons {
     surface { size: full, 31; anchor: top; screens: all }
-    permissions { services: "window", "apps", "media", "clock" }
+    permissions { services: "window", "apps", "media", "audio", "clock" }
     include "bar/state.plm"
     box { from: 100, 0; size: screen.width - 200, 31; corner: 10; color: #160e14; opacity: 70% }
     include "bar/contents.plm"
@@ -26,7 +26,7 @@ def verify(root, runtime, evidence, env, start, say, expect, wait_for, icons_onl
     else:
         scene.write_text('''scene ComposedBar {
     surface { size: full, 31; anchor: top; screens: all; reserve: 31; keyboard: exclusive while cal_open }
-    permissions { services: "window", "apps", "media", "clock" }
+    permissions { services: "window", "apps", "media", "audio", "clock" }
     include "bar/state.plm"
     include "calendar/state.plm"
     include "bar/rail-state.plm"

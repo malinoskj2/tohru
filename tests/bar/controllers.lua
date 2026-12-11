@@ -98,6 +98,21 @@ watches.media({playing = true, players = {{id = "foo", name = "", playing = true
 assert(text.bar_media == "Playing")
 watches.media({playing = false, players = {}})
 assert(not fact.bar_playing and text.bar_media == "Media")
+local firefox = {id = "firefox.instance_1_843", name = "Firefox", playing = false, title = "Paused tab"}
+watches.media({playing = false, title = "Paused tab", player = "firefox", players = {firefox}})
+assert(fact.bar_playing == false and text.bar_media == "Paused tab")
+watches.audio({apps = {{name = "Firefox", binary = "firefox", icon = "firefox", playing = true}}})
+assert(fact.bar_playing == true and text.bar_media == "Firefox")
+watches.audio({apps = {{name = "Firefox", binary = "firefox", icon = "firefox", playing = false}}})
+assert(fact.bar_playing == false and text.bar_media == "Paused tab")
+watches.audio({apps = {{name = "Firefox", binary = ".firefox-wrapped", playing = true}}})
+assert(fact.bar_playing == true)
+watches.audio({apps = {{name = "mpv", binary = "mpv", playing = true}}})
+assert(fact.bar_playing == false and text.bar_media == "Paused tab")
+watches.media({playing = true, title = "Track", artist = "Artist", player = "spotify", players = {{id = "spotify", name = "Spotify", playing = true}, firefox}})
+assert(fact.bar_playing == true and text.bar_media == "Track - Artist")
+watches.audio({apps = {}})
+watches.media({playing = false, players = {}})
 print("Q-B-1/Q-B-2 regression fixtures passed")
 
 -- The real calendar controller drives the month rail only while visible.
@@ -175,3 +190,15 @@ events.launcher_bar(3); assert(fact.bar_launcher == 3)
 sys.call = function() error("tohru-launcher is not running") end
 events.launcher_check(); assert(fact.bar_launcher == 0, "a launcher that died open leaves the bar")
 print("Bar follows the launcher's state and drops it when the launcher is gone")
+
+events, watches = environment()
+_G.sys.watch = function(name, callback)
+    if name == "audio" then error("the scene gives no permission to use the 'audio' service") end
+    watches[name] = callback
+    return true
+end
+assert(loadfile("shell/bar/controller.luau"))()()
+assert(watches.clock and watches.media and not watches.audio)
+watches.media({playing = true, title = "Track", players = {{id = "spotify", name = "Spotify", playing = true}}})
+assert(fact.bar_playing == true and text.bar_media == "Track")
+print("Bar media label works without the audio service")

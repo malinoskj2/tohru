@@ -36,7 +36,7 @@ def private_environment(inherited, evidence, runtime_dir):
     # Native connectivity resolves the system bus separately from the session bus.
     # Default to an owned endpoint even before its optional fixture daemon exists.
     env['DBUS_SYSTEM_BUS_ADDRESS'] = 'unix:path=' + str(runtime_dir / 'system-bus')
-    for key in ('WAYLAND_DISPLAY', 'SWAYSOCK', 'DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'TOHRU_RUNTIME', 'TOHRU_SCENE', 'TOHRU_MANAGED_CONFIG', 'WAYLAND_SOCKET', 'CUA_INJECT_SOCKET', 'TOHRU_B_PRIVATE_BUS', 'DBUS_STARTER_ADDRESS', 'DBUS_STARTER_BUS_TYPE'):
+    for key in ('WAYLAND_DISPLAY', 'SWAYSOCK', 'DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'TOHRU_RUNTIME', 'TOHRU_SCENE', 'TOHRU_MANAGED_CONFIG', 'WAYLAND_SOCKET', 'CUA_INJECT_SOCKET', 'TOHRU_B_PRIVATE_BUS', 'DBUS_STARTER_ADDRESS', 'DBUS_STARTER_BUS_TYPE', 'PULSE_SERVER', 'PULSE_RUNTIME_PATH', 'PIPEWIRE_REMOTE', 'PIPEWIRE_RUNTIME_DIR'):
         env.pop(key, None)
     return env
 
@@ -226,7 +226,16 @@ def main():
             from review import verify
             verify(ROOT, runtime, evidence, env, start, say, expect, wait_for, icons_only=args.icons_only)
             return
-        launch(ROOT / 'shell/bar/entry.plm', 'bar', debug=True)
+        pulse_socket = runtime_dir / 'pulse' / 'native'
+        cookie = evidence / 'home' / '.config' / 'pulse' / 'cookie'
+        cookie.parent.mkdir(parents=True, exist_ok=True)
+        cookie.write_bytes(os.urandom(256))
+        start(['pipewire'], 'pipewire')
+        wait_for((runtime_dir / 'pipewire-0').exists, 'private PipeWire')
+        start(['pipewire-pulse'], 'pipewire-pulse')
+        wait_for(pulse_socket.exists, 'private sound server')
+        subprocess.run(['pactl', 'load-module', 'module-null-sink', 'sink_name=private'], env=env, check=True, capture_output=True, timeout=10)
+        bar = launch(ROOT / 'shell/bar/entry.plm', 'bar', debug=True)
         wait_for(lambda: say('bar', 'get bar_date'), 'native clock')
         expect('bar', 'bar_mooncoil', 'false')
         expect('bar', 'bar_playing', 'false')
@@ -261,10 +270,20 @@ def main():
         subprocess.run(['grim', '-o', 'HEADLESS-1', str(evidence / 'bar.png')], env=env, check=True, timeout=10)
         subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.mpris.MediaPlayer2.tohru_test', '--object-path', '/org/mpris/MediaPlayer2', '--method', 'org.tohru.TestPlayer.SetPlaying', 'false'], env=env, check=True, capture_output=True, text=True, timeout=5)
         expect('bar', 'bar_playing', 'false')
+        other = start(['pacat', '--client-name=Other app', '/dev/zero'], 'other-stream')
+        stream = start(['pacat', '--client-name=B private player', '/dev/zero'], 'player-stream')
+        expect('bar', 'bar_playing', 'true')
+        expect('bar', 'bar_media', 'B private player')
+        stream.terminate()
+        stream.wait(timeout=10)
+        expect('bar', 'bar_playing', 'false')
+        expect('bar', 'bar_media', 'Native track - Native artist')
+        other.terminate()
+        other.wait(timeout=10)
         window.terminate()
         window.wait(timeout=10)
         say('bar', 'quit')
-        processes[1].wait(timeout=10)
+        bar.wait(timeout=10)
         launch(ROOT / 'shell/calendar/entry.plm', 'calendar')
         say('calendar', 'emit calendar_open')
         expect('calendar', 'cal_open', 'true')

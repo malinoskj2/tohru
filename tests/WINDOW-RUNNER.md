@@ -24,7 +24,7 @@ cc -std=c11 -Wall -Wextra -Werror $(pkg-config --cflags wayland-client xkbcommon
 ```
 
 Without `wayland-scanner` on `PATH`, `nix shell nixpkgs#wayland-scanner` provides it.
-The runners also need `setsid` (util-linux) and `sway`, `grim`, `swaymsg`.
+The runners also need `setsid` (util-linux) and `sway`, `grim`, `swaymsg`; `tests/bar/native.py` also needs `pipewire`, `pipewire-pulse`, `pactl` and `pacat`.
 
 The CPU-only checks need no display:
 

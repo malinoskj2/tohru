@@ -11,7 +11,7 @@ The bar is the root of the `tohru` process. `shell/bar.plm` declares the bar sur
 | `../services.plm` | The network, Bluetooth, information and About buttons, the media label, and their placement |
 | `../session-route.luau` | Sends `emit menu_toggle` to `tohru-session` and records failures in `routing_error` |
 | `contents.plm` | Mooncoil mark, focused window title and icon, clock |
-| `controller.luau` | Watches `window`, `apps`, `media` and `clock`, and fills the title, icon, media label, date and time |
+| `controller.luau` | Watches `window`, `apps`, `media`, `audio` and `clock`, and fills the title, icon, media label, date and time |
 | `state.plm` | Texts, facts, measures and images used by the contents, and the clock's position |
 | `fill.wgsl` | The bar's fill shader |
 | `mooncoil.svg` | The Mooncoil mark, also used by the About popup |
@@ -30,7 +30,7 @@ All positions are logical pixels, matching j2bar.
 - With `bar.mooncoil` on, the Mooncoil mark sits at the bar's left end; clicking it toggles the session menu. The workspace switcher follows it.
 - The focused window's title and application icon are centred, at most 360 px wide, and shrink so they never overlap the left group or the button row.
 - The button row is 24×22 px buttons at y=4, 2 px apart, ending 110 px from the right edge of the output. From the right: clock, network, sound, notification bell, Bluetooth, information (`bar.info_button`), About (`bar.about_button`). When the output is too narrow, About, information and Bluetooth drop out, in that order.
-- While media plays, its title and artist (up to 160 px) appear left of the buttons, if there is room.
+- While media plays, its title and artist (up to 160 px) appear left of the buttons, if there is room. A paused player whose app still has a sound stream running counts as playing and shows the app's name instead: Firefox has one MPRIS player for all its tabs, and it can stay on a paused tab while another tab plays.
 - The clock shows `Wed 11 Nov` and a 12-hour time in SF Pro Text with tabular numerals (`family: "SF Pro Text:tnum"`, from patch 0013), so the width does not change as digits change. Clicking it toggles the calendar.
 
 The application icon comes from matching the focused window's class against the `apps` catalog by id, id suffix and `StartupWMClass`.
