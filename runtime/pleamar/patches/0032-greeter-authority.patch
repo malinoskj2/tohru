@@ -88,7 +88,7 @@ index 87d32f3..099ff39 100644
                          continue;
                      }
 diff --git a/src/render.rs b/src/render.rs
-index 8cd37e7..7c14b3a 100644
+index 3f0a466..163ed15 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -1553,8 +1553,8 @@ pub fn run(

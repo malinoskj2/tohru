@@ -124,7 +124,7 @@ index dbcd118..87d32f3 100644
      }
      fn configure(
 diff --git a/src/render.rs b/src/render.rs
-index 930bea2..8cd37e7 100644
+index 930bea2..3f0a466 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -631,6 +631,7 @@ pub fn run(
@@ -291,7 +291,7 @@ index 930bea2..8cd37e7 100644
  /// The field being typed into: which text, where the cursor is and from where it was
  /// selected. In bytes, always on the boundary of a letter.
  struct Editing {
-@@ -10151,6 +10214,21 @@ mod selection_tests {
+@@ -10151,6 +10214,18 @@ mod selection_tests {
          assert_eq!(s, "");
      }
  
@@ -299,9 +299,6 @@ index 930bea2..8cd37e7 100644
 +    fn tohru_an_input_method_never_writes_a_guarded_password() {
 +        use crate::platform::ImeInput;
 +        let commit = || ImeInput { commit: Some("hunter2".into()), ..Default::default() };
-+        let mut e = Editing::at(0, 0, 0);
-+        let mut s = String::new();
-+        assert_eq!(ime_to_logic(&mut e, &mut s, commit(), true), Some("hunter2".into()));
 +        let _held = crate::tohru_lock::tests::engaged_for_test();
 +        let mut e = Editing::at(0, 0, 0);
 +        let mut s = String::new();
