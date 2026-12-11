@@ -1,6 +1,8 @@
+diff --git a/src/logic_luau.rs b/src/logic_luau.rs
+index bf553b5..a124623 100644
 --- a/src/logic_luau.rs
 +++ b/src/logic_luau.rs
-@@ -1282,9 +1282,18 @@
+@@ -2033,9 +2033,18 @@ impl LuauScript {
                  return Ok(true);
              }
              let (to_logic, n) = (Mutex::new(to_logic.clone()), name.clone());
@@ -20,4 +22,4 @@
 +            Ok(started)
          })?)?;
          let (c, mine) = (self.c.clone(), who.clone());
-         sys.set("call", lua.create_function(move |_, (name, args): (String, mlua::Variadic<Value>)| {
+         let tx = self.tx.clone();

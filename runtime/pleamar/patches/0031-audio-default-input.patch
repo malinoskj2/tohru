@@ -1,8 +1,8 @@
 diff --git a/src/platform/pulse.rs b/src/platform/pulse.rs
-index 9c81c41..348dcdd 100644
+index dca1e26..8b7131f 100644
 --- a/src/platform/pulse.rs
 +++ b/src/platform/pulse.rs
-@@ -377,6 +377,30 @@ fn set_mute(p: &mut Pulse, sink: bool, index: u32, mute: bool) -> R<()> {
+@@ -513,6 +513,30 @@ fn set_mute(p: &mut Pulse, sink: bool, index: u32, mute: bool) -> R<()> {
      p.ack(if sink { Command::SetSinkMute(params) } else { Command::SetSourceMute(params) })
  }
  
@@ -33,7 +33,7 @@ index 9c81c41..348dcdd 100644
  pub fn command(what: &str, args: &[SysValue]) -> R<()> {
      let mut p = Pulse::connect("pleamar")?;
      let (server, sinks, sources) = p.state()?;
-@@ -427,18 +451,27 @@ pub fn command(what: &str, args: &[SysValue]) -> R<()> {
+@@ -563,18 +587,27 @@ pub fn command(what: &str, args: &[SysValue]) -> R<()> {
              };
              p.ack(Command::SetSinkInputMute(SetStreamMuteParams { index: a.index, mute }))
          }
@@ -68,7 +68,7 @@ index 9c81c41..348dcdd 100644
      }
  }
  
-@@ -493,4 +526,44 @@ mod tests {
+@@ -672,4 +705,44 @@ mod tests {
          assert_eq!(m.feed(0.3, t + Duration::from_millis(7)), Some(0.3));
          assert_eq!(m.feed(0.0, t + Duration::from_millis(40)), Some(0.0));
      }

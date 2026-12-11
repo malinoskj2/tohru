@@ -1,26 +1,46 @@
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+index c21bb47..9bf124c 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
-@@ -1961,13 +1961,19 @@ pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) {
+@@ -2567,6 +2567,22 @@ pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) {
              positioner.set_constraint_adjustment(ConstraintAdjustment::SlideX | ConstraintAdjustment::SlideY);
          }
          let wl = e.compositor.create_surface(&e.qh);
-+        // If it opens because of a click a moment ago, let a click outside close it.
-+        let grab = e.seat.lock().unwrap().clone().zip(*e.last_press.lock().unwrap()).filter(|(_, (_, when))| when.elapsed() < std::time::Duration::from_millis(1500));
++        // If it opens because of a click or a key a moment ago, let a click outside close it;
++        // one that takes the keyboard (`keyboard: true`) grabs it whenever it can: the
++        // compositor gives it the keyboard while it is open.
++        let keyboard = super::KEYBOARD_POPUPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&k);
++        // With the seat that press came from (an agent's hands are a seat of their own).
++        let grab = e.last_press.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().and_then(|(serial, when, from)| {
++            let seat = from.or_else(|| e.seat.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())?;
++            (keyboard || when.elapsed() < std::time::Duration::from_millis(1500)).then_some((seat, serial))
++        });
 +        // The parent's keyboard (`keyboard: … while`) usually changes with the fact that opens
 +        // this, and a parent with frames of its own commits it after them. Exclusive arriving
 +        // after the grab, Hyprland takes the keyboard back to the parent and ends the grab: the
 +        // popup closed the moment it opened, on about every other click. Committed first.
 +        if grab.is_some() {
-+            parent.layer.wl_surface().commit();
++            parent.surface.wl().commit();
 +        }
-         let popup = Popup::from_surface(None, &positioner, &e.qh, wl, &e.xdg).ok()?;
-         parent.layer.get_popup(popup.xdg_popup());
--        // If it opens because of a click a moment ago, let a click outside close it.
--        if let (Some(seat), Some((serial, when))) = (e.seat.lock().unwrap().as_ref(), *e.last_press.lock().unwrap()) {
--            if when.elapsed() < std::time::Duration::from_millis(1500) {
--                popup.xdg_popup().grab(seat, serial);
+         // Out of a popup, that popup's surface; out of a window, the window's (an xdg
+         // popup's own parent); out of a layer, none, and the layer takes it.
+         let from_window = match &parent.surface {
+@@ -2577,17 +2593,8 @@ pub fn popup(k: usize, what: Option<([i32; 4], (f32, f32))>) {
+         if let (None, ParentSurface::Layer(layer)) = (&nested, &parent.surface) {
+             layer.get_popup(popup.xdg_popup());
+         }
+-        // If it opens because of a click or a key a moment ago, let a click outside close it;
+-        // one that takes the keyboard (`keyboard: true`) grabs it whenever it can: the
+-        // compositor gives it the keyboard while it is open.
+-        let keyboard = super::KEYBOARD_POPUPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&k);
+-        // With the seat that press came from (an agent's hands are a seat of their own).
+-        if let Some((serial, when, from)) = e.last_press.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+-            if let Some(seat) = from.or_else(|| e.seat.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()) {
+-                if keyboard || when.elapsed() < std::time::Duration::from_millis(1500) {
+-                    popup.xdg_popup().grab(&seat, serial);
+-                }
 -            }
-+        if let Some((seat, (serial, _))) = grab {
++        if let Some((seat, serial)) = grab {
 +            popup.xdg_popup().grab(&seat, serial);
          }
          let id = next_surface_id();

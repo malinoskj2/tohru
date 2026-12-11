@@ -1,8 +1,8 @@
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index 77f80f1..0e3d058 100644
+index 099ff39..03f6542 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
-@@ -1175,6 +1175,8 @@ struct State {
+@@ -1387,6 +1387,8 @@ struct State {
      cursors: Arc<Mutex<Option<WpCursorShapeDeviceV1>>>,
      serial: Arc<AtomicU32>,
      mods: Mods,
@@ -11,7 +11,7 @@ index 77f80f1..0e3d058 100644
      /// To receive what gets dragged from another application.
      drag_and_drop: Option<DataDeviceManagerState>,
      data_device: Option<DataDevice>,
-@@ -2144,6 +2146,8 @@ pub fn run_event_loop(wanted: Vec<Surface>, extra_height: u32, instance: wgpu::I
+@@ -2802,6 +2804,8 @@ pub fn run_event_loop(wanted: Vec<Surface>, extra_height: u32, instance: wgpu::I
          cursors: Arc::default(),
          serial: Arc::default(),
          mods: Mods::default(),
@@ -19,8 +19,8 @@ index 77f80f1..0e3d058 100644
 +        last_indicators: (false, false, String::new()),
          drag_and_drop: DataDeviceManagerState::bind(&globals, &qh).ok(),
          data_device: None,
-         quit: false,
-@@ -2661,6 +2665,34 @@ fn key_name(e: &KeyEvent) -> String {
+         drag_origin: (0.0, 0.0),
+@@ -3393,6 +3397,34 @@ fn key_name(e: &KeyEvent) -> String {
      e.keysym.name().map(|n| n.trim_start_matches("XK_").to_owned()).unwrap_or_else(|| format!("{:#x}", e.keysym.raw()))
  }
  
@@ -53,9 +53,9 @@ index 77f80f1..0e3d058 100644
 +}
 +
  impl KeyboardHandler for State {
-     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
-         let _ = self.to_render.send(ToRender::KeyboardFocus(true));
-@@ -2678,7 +2710,11 @@ impl KeyboardHandler for State {
+     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, surface: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {
+         // Which surface of the scene it went to: a copy of `screens: each` is one per
+@@ -3422,7 +3454,11 @@ impl KeyboardHandler for State {
      /// The layout as the user has it: the scene's own compositor hands the
      /// same one to its windows.
      fn update_keymap(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, keymap: smithay_client_toolkit::seat::keyboard::Keymap<'_>) {
@@ -68,22 +68,23 @@ index 77f80f1..0e3d058 100644
      }
      fn update_repeat_info(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, info: RepeatInfo) {
          let r = match info {
-@@ -2695,8 +2731,9 @@ impl KeyboardHandler for State {
+@@ -3439,9 +3475,10 @@ impl KeyboardHandler for State {
      fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: u32, e: KeyEvent) {
          let _ = self.to_render.send(ToRender::KeyReleased(key_name(&e), e.raw_code));
      }
 -    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, _: u32) {
 +    fn update_modifiers(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wayland_client::protocol::wl_keyboard::WlKeyboard, _: u32, m: Modifiers, _: RawModifiers, layout: u32) {
          self.mods = Mods { ctrl: m.ctrl, alt: m.alt, shift: m.shift, logo: m.logo };
+         let _ = self.to_render.send(ToRender::Mods(self.mods));
 +        self.emit_indicators(m.caps_lock, m.num_lock, layout);
      }
  }
  
 diff --git a/src/render.rs b/src/render.rs
-index 98b1238..d3c1268 100644
+index 1072ee0..a9b5c9b 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1486,6 +1486,23 @@ pub fn run(
+@@ -1991,6 +1991,23 @@ pub fn run(
                          send(ToNest::HostFocus(yes));
                      }
                  }
@@ -108,13 +109,13 @@ index 98b1238..d3c1268 100644
                      nest_watch.retain(|(s, w, _)| !(*s == slot && *w == who));
                      if let Some(to) = to {
 diff --git a/src/scene.rs b/src/scene.rs
-index 249f24e..688108b 100644
+index 7dd1366..70b416f 100644
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -2504,6 +2504,8 @@ pub enum ToRender {
-     KeyReleased(String, u32),
-     /// The surface has gained or lost the keyboard.
-     KeyboardFocus(bool),
+@@ -3581,6 +3581,8 @@ pub enum ToRender {
+     /// Which of the scene's surfaces the keyboard went to (`Surface` index): with
+     /// `screens: each`, the copy on the monitor that has it takes the keys (#156).
+     KeyboardOn(usize),
 +    /// Keyboard lock indicators (Caps Lock, Num Lock) and the active XKB layout name.
 +    KeyboardIndicators { caps_lock: bool, num_lock: bool, layout: String },
      /// Put the text cursor in a field, or take it away from wherever it is.

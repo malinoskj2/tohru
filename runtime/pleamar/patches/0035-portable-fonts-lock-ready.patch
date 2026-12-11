@@ -1,6 +1,8 @@
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+index 03f6542..2e8e00a 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
-@@ -2303,6 +2303,14 @@
+@@ -2998,6 +2998,14 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
      fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: smithay_client_toolkit::session_lock::SessionLock) {
          println!("lock   · the session is locked");
          crate::tohru_lock::held();
@@ -15,13 +17,14 @@
          let _ = self.to_render.send(ToRender::LockScreen(true));
      }
      /// It didn't grant it —there's already another locker—, or it has ended it.
+diff --git a/src/text.rs b/src/text.rs
+index 817ab3c..7f5c518 100644
 --- a/src/text.rs
 +++ b/src/text.rs
-@@ -281,6 +281,27 @@
-         let (family, features) = match c.family.and_then(|f| f.split_once(':')) {
+@@ -497,6 +497,27 @@ impl Typesetter {
              Some((name, tags)) => (Some(name), Some(tags)),
              None => (c.family, None),
-+        };
+         };
 +        // Legacy scene family names are semantic text/display roles. Read once per
 +        // process; a font change requires restarting the component (including greeter).
 +        static FONTS: std::sync::OnceLock<(String, String, String)> = std::sync::OnceLock::new();
@@ -42,6 +45,7 @@
 +            Some("SF Pro Display") => Some(fonts.1.as_str()),
 +            Some("SF Mono") => Some(fonts.2.as_str()),
 +            other => other,
-         };
++        };
          let mut attrs = Attrs::new().family(family.map_or(Family::SansSerif, Family::Name)).weight(Weight(c.weight));
          if let Some(tags) = features {
+             let mut on = FontFeatures::new();

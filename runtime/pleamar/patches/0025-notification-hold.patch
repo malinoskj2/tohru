@@ -1,13 +1,13 @@
 diff --git a/docs/10-luau-logic.md b/docs/10-luau-logic.md
-index 528d9ed..d058d4b 100644
+index 22f2d8e..6ad8fce 100644
 --- a/docs/10-luau-logic.md
 +++ b/docs/10-luau-logic.md
-@@ -195,11 +195,12 @@ On a machine with no sound server it says so once, and nothing is heard.
+@@ -474,11 +474,12 @@ costs nothing. YUV from a camera is made colour as the camera says it is
  | `sys.ask("capture.freeze", screen.name)` | the whole monitor as it is now, kept in memory: answers its name, `capture:DP-1?3`, which `image … = from` paints like a live window's frame (a very large one a little softer, as any live image). What a region picker draws under its rectangle, so that what is being picked does not move. A monitor's last freeze is kept until the next one of that monitor replaces it. An unknown monitor is an error that names the ones there are | `services: "capture"`; ext-image-copy-capture's output source, or wlr-screencopy where there is none; made upright on a turned monitor. A surface with `captures: hidden` is left out of both, by the compositor that honours it (pleamar-wm) |
  | `media` | `{ playing, title, artist, album, length, position, rate, can_seek, art, player }`; `length` and `position` in seconds (0 if the player does not say), `position` as of the report —carry it on at `rate` while `playing`, see the recipe *How far into the song*—, `can_seek` whether the player lets `media.seek` move it (a live stream does not), `art` the cover as a path a scene can paint (`image cover = from art_text`): a `file://` URL as its path, a `data:` one written once into `$XDG_RUNTIME_DIR/pleamar/media/`, an `http(s)` one left as the player said it; `volume` the player's own, 0 to 1, or -1 where it does not say; with no players, `player = ""`; `players = { { id, name, playing, chosen, title, artist, art }, … }`, all of them, `name` being the player's `Identity` | Linux: MPRIS over D-Bus (`zbus`), without asking every so often |
  | `sys.call("media.toggle")` · `("media.next")` · `("media.previous")` · `("media.seek", 95)` · `("media.step", -10)` · `("media.volume", 0.6)` · `("media.choose", id)` | to the player being reported; `media.seek` goes to that second of the song and `media.step` that many seconds from where it is, back if negative, both held inside the song where the player says how long it is (with no `length`, only above 0) —an error if it cannot seek (`can_seek`), or does not say where it is—, and the new `position` comes back as a report; `media.volume` sets the player's own volume, an error where it has none (`volume` is -1); `media.choose` pins which one that is (an `id` from `players`), `""` lets it choose again | `services: "media.seek"`, `"media.step"` or `"media.*"`; MPRIS's `SetPosition` for the song playing, or `Seek` where the player gives no `mpris:trackid` |
--| `notifications` | `{ { id, app, title, body, icon, image, urgency, time, actions = { { key, label } } }, … }`, the newest first. `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
-+| `notifications` | `{ { id, app, title, body, icon, image, urgency, time, timeout, left, actions = { { key, label } } }, … }`, the newest first. `timeout` is how long it was given to live and `left` how much of it remained when the list was reported, both in milliseconds and both 0 for one that does not expire on its own (a critical one, one sent with a timeout of 0, or all of them after `notifications.keep(true)`). `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
+-| `notifications` | `{ { id, app, title, body, icon, image, urgency, time, desktop, actions = { { key, label } } }, … }`, the newest first. `desktop` is the `desktop-entry` hint (`com.mitchellh.ghostty`), `""` if it gave none: GLib's applications send it and leave `app` empty. `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
++| `notifications` | `{ { id, app, title, body, icon, image, urgency, time, desktop, timeout, left, actions = { { key, label } } }, … }`, the newest first. `desktop` is the `desktop-entry` hint (`com.mitchellh.ghostty`), `""` if it gave none: GLib's applications send it and leave `app` empty. `timeout` is how long it was given to live and `left` how much of it remained when the list was reported, both in milliseconds and both 0 for one that does not expire on its own (a critical one, one sent with a timeout of 0, or all of them after `notifications.keep(true)`). `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
  | `sys.call("notifications.dismiss", id)` · `("notifications.invoke", id, "default")` · `("notifications.clear")` | dismiss, press one of its buttons (the application finds out), empty | |
  | `sys.ask("auth.check", password)` | is that the password of whoever owns the session? `true` or `false`. It is what a lock screen needs to open. A wrong one takes a couple of seconds, on purpose, and the system counts it like any other failed login | `services: "auth"` |
  | `polkit` | `{ ready, pending, asking, message, action, icon, user, prompt, secret, info, error }`: watching it makes this process the session's polkit authentication agent —the one asked for the password when a program wants root—. `ready`: it is (one per session); `pending`: a program waits, with polkit's `message`, the `action`'s name and whose password it takes (`user`); `asking`: an answer is awaited, with the `prompt` and whether it is `secret`; `info`: what the system says meanwhile; `error`: `none`, or `wrong` after an answer that was not it (asked again, three times at most). Requests are attended one at a time, in the order they came | Linux: polkit over D-Bus; the answer is checked by polkit's own helper (its socket since polkit 126, the program before), not here |
@@ -17,40 +17,42 @@ index 528d9ed..d058d4b 100644
  | `notification_history` | the same shape: the ones that went away **on their own**, unseen, newest first, the last 50 (not the ones someone closed or opened: those were seen). It lives while the process does. With `notifications.keep(true)` nothing expires, so it stays empty: then the list itself is the centre | Linux |
  | `sys.call("notifications.forget", id)` · `("notifications.clear_history")` | one out of the history, or all of it | |
 diff --git a/docs/11-language-reference.md b/docs/11-language-reference.md
-index e04e805..29b856e 100644
+index 1356735..a41465e 100644
 --- a/docs/11-language-reference.md
 +++ b/docs/11-language-reference.md
-@@ -366,7 +366,7 @@ service tray { list: icons }
+@@ -410,7 +410,7 @@ service tray { list: icons }
  | `workspaces` | `list`: `{ id, name, windows, monitor, active }` |
  | `apps` | `list`: `{ name, exec, icon, id, wmclass, local_name, categories, generic_name, comment, keywords, terminal, actions }`; `actions`: `{ id, name, local_name, exec, icon }` |
  | `tray` | `list`: `{ key, id, title, status, icon, menu, tooltip, tooltip_body }` |
--| `notifications` | `list`: `{ id, app, title, body, icon, image, urgency, time, actions }` |
-+| `notifications` | `list`: `{ id, app, title, body, icon, image, urgency, time, timeout, left, actions }` |
+-| `notifications` | `list`: `{ id, app, title, body, icon, image, urgency, time, desktop, actions }` |
++| `notifications` | `list`: `{ id, app, title, body, icon, image, urgency, time, desktop, timeout, left, actions }` |
  | `notification_history` | `list`: the same records, the ones that expired unseen, newest first, the last 50 |
  
  The model only gets the fields it declares; the rest of each record is left
 diff --git a/src/platform/notifications.rs b/src/platform/notifications.rs
-index da18674..8329234 100644
+index 3265110..bf43a35 100644
 --- a/src/platform/notifications.rs
 +++ b/src/platform/notifications.rs
-@@ -7,11 +7,13 @@
+@@ -7,13 +7,16 @@
  //!
  //! On Windows it will be `UserNotificationListener`; macOS does not let you read other apps' ones.
  //!
--//! `{ { id, app, title, body, icon, image, urgency, time, actions = { { key, label }, … } }, … }`,
-+//! `{ { id, app, title, body, icon, image, urgency, time, timeout, left, actions = { { key, label }, … } }, … }`,
+-//! `{ { id, app, title, body, icon, image, urgency, time, desktop, actions = { { key, label }, … } }, … }`,
++//! `{ { id, app, title, body, icon, image, urgency, time, desktop, timeout, left, actions = { { key, label }, … } }, … }`,
  //! newest first. `urgency`: 0 low, 1 normal, 2 critical. `icon` is the
  //! application's; `image` is the picture the notification brings —the sender's
  //! photo, a screenshot—, a file even when it arrives as pixels. `time` is when
--//! it arrived, in seconds since 1970.
-+//! it arrived, in seconds since 1970. `timeout` is how long it was given to
-+//! live, in milliseconds, and `left` how much of that remained when the list
-+//! was reported; both are 0 for one that does not expire on its own.
+ //! it arrived, in seconds since 1970. `desktop` is the `desktop-entry` hint, the
+ //! name of the application's `.desktop` file without it (`com.mitchellh.ghostty`),
+ //! `""` if it gave none: GLib's applications send it and leave `app` empty.
++//! `timeout` is how long it was given to live, in milliseconds, and `left` how
++//! much of that remained when the list was reported; both are 0 for one that
++//! does not expire on its own.
  //!
  //! `notification_history` is the same shape: the ones that went away on their
  //! own, unseen, newest first, the last 50. Not the ones someone closed or
-@@ -40,6 +42,31 @@ struct Notification {
-     time: u64,
+@@ -43,6 +46,31 @@ struct Notification {
+     desktop: String,
      actions: Vec<(String, String)>,
      expires: Option<Instant>,
 +    /// The whole lifetime it was given, 0 when it never expires on its own.
@@ -81,7 +83,7 @@ index da18674..8329234 100644
  }
  
  /// What has to be told to the bus, or done, outside the call that caused it.
-@@ -113,6 +140,7 @@ impl Hub {
+@@ -116,6 +144,7 @@ impl Hub {
      }
  
      fn list(all: &[Notification]) -> SysValue {
@@ -89,16 +91,16 @@ index da18674..8329234 100644
          let text = |s: &str| SysValue::Text(s.to_owned());
          SysValue::List(all.iter().rev().map(|a| SysValue::Map(vec![
              ("id".into(), SysValue::Num(a.id as f64)),
-@@ -123,6 +151,8 @@ impl Hub {
-             ("image".into(), text(&a.image)),
+@@ -127,6 +156,8 @@ impl Hub {
              ("urgency".into(), SysValue::Num(a.urgency as f64)),
              ("time".into(), SysValue::Num(a.time as f64)),
+             ("desktop".into(), text(&a.desktop)),
 +            ("timeout".into(), SysValue::Num(a.timeout.as_millis() as f64)),
 +            ("left".into(), SysValue::Num(a.left(now).as_millis() as f64)),
              ("actions".into(), SysValue::List(a.actions.iter().map(|(k, l)| SysValue::Map(vec![("key".into(), text(k)), ("label".into(), text(l))])).collect())),
          ])).collect())
      }
-@@ -208,14 +238,15 @@ impl Server {
+@@ -212,14 +243,15 @@ impl Server {
              e.next += 1;
              e.next
          };
@@ -117,8 +119,8 @@ index da18674..8329234 100644
          e.notifications.push(Notification {
              id,
              app: app_name.to_owned(),
-@@ -227,7 +258,9 @@ impl Server {
-             time,
+@@ -232,7 +264,9 @@ impl Server {
+             desktop: hint("desktop-entry").map(|d| d.trim_end_matches(".desktop").to_owned()).unwrap_or_default(),
              // They come in pairs: key, label.
              actions: actions.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].clone(), p[1].clone())).collect(),
 +            timeout: life.unwrap_or_default(),
@@ -127,7 +129,7 @@ index da18674..8329234 100644
          });
          drop(e);
          self.0.send(Event::Change);
-@@ -348,6 +381,7 @@ fn serve() -> bool {
+@@ -353,6 +387,7 @@ fn serve() -> bool {
  }
  
  /// `notifications.dismiss(id)`, `notifications.invoke(id, "default")`, `notifications.clear()`,
@@ -135,7 +137,7 @@ index da18674..8329234 100644
  /// and `notifications.keep(true)`: so they do not expire on their own, which is what a notification center wants.
  pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
      let hub = HUB.get().ok_or("the notifications service is not running: sys.watch(\"notifications\", …) is missing")?;
-@@ -365,7 +399,18 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -370,7 +405,18 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
              e.keep = *yes;
              if *yes {
                  // And the ones that were already counting down stop counting.
@@ -155,7 +157,7 @@ index da18674..8329234 100644
              }
          }
          // The history: one out, or all of it.
-@@ -379,7 +424,7 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -384,7 +430,7 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
              let ids: Vec<u32> = hub.state.lock().unwrap().notifications.iter().map(|a| a.id).collect();
              ids.into_iter().for_each(|id| { hub.close(id, 2); });
          }
@@ -164,7 +166,7 @@ index da18674..8329234 100644
      }
      hub.send(Event::Change);
      Ok(())
-@@ -387,7 +432,54 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -392,7 +438,55 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
  
  #[cfg(test)]
  mod tests {
@@ -182,6 +184,7 @@ index da18674..8329234 100644
 +            image: String::new(),
 +            urgency: 1,
 +            time: 0,
++            desktop: String::new(),
 +            actions: Vec::new(),
 +            expires: Some(now + Duration::from_millis(ms)),
 +            timeout: Duration::from_millis(ms),

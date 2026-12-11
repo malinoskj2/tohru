@@ -1,17 +1,21 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index eb2ea2b..f5b1874 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -8,6 +8,8 @@
- //! monitor, their scale and the mouse); the logic one, which decides; and the render one, which is the
- //! only one that animates.
+@@ -28,6 +28,8 @@ macro_rules! eprint {
+     ($($t:tt)*) => {{ use std::io::Write as _; let _ = write!(std::io::stderr(), $($t)*); }};
+ }
  
 +#[cfg(feature = "luau")]
 +mod tohru_info;
  #[cfg(feature = "luau")]
  mod tohru_settings;
  pub mod scene;
+diff --git a/src/logic_luau.rs b/src/logic_luau.rs
+index 8c95cf2..bf553b5 100644
 --- a/src/logic_luau.rs
 +++ b/src/logic_luau.rs
-@@ -1392,6 +1392,7 @@ impl LuauScript {
+@@ -2162,6 +2162,7 @@ impl LuauScript {
  
          if self.prefix.is_none() && std::env::var("TOHRU_SHELL").as_deref() == Ok("1") {
              crate::tohru_settings::install(&lua)?;

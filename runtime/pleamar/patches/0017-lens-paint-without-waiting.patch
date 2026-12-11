@@ -1,114 +1,22 @@
---- a/src/render.rs
-+++ b/src/render.rs
-@@ -525,6 +525,8 @@
-     // never waited for); and those that skipped a round waiting, to paint as
-     // soon as theirs arrives. See where they are painted.
-     let mut in_flight: Vec<(u32, Instant)> = Vec::new();
-+    // The frames on their way that a sheet has already painted one more after (see where they are painted).
-+    let mut ahead: Vec<(u32, Instant)> = Vec::new();
-     // The surfaces that answered a frame since the last round (see `Sheet::unseen`).
-     let mut seen_again: Vec<u32> = Vec::new();
-     let mut answers: Vec<u32> = Vec::new();
-@@ -4883,10 +4885,10 @@
-                     next_frame = right_now + period;
-                 }
-                 if next_frame > right_now {
--                    // While waiting, the capture that a sheet with a lens
--                    // needed in order to paint may arrive: then it is painted right away, without waiting
--                    // for the clock, or its step and the compositor's drift out of phase and
--                    // one out of every two gets painted.
-+                    // While waiting, the capture a sheet with a lens asked may arrive: it is taken in, and
-+                    // painted on the clock's step like everything else. Painting it the moment it arrived
-+                    // moved the step to the compositor's paint, where the frame just presented was still not
-+                    // answered, and one round in three was lost (39 a second on a 60 Hz monitor).
-                     let awaits_capture = sheets.iter().any(|l| l.capture == crate::gpu::BackdropCapture::AfterPresent);
-                     if awaits_capture {
-                         loop {
-@@ -4897,10 +4899,7 @@
-                             }
-                             match rx.recv_timeout(left) {
-                                 Ok(ToRender::Backdrop(d)) => {
--                                    if handle_backdrop(g, &mut sheets, d) {
--                                        next_frame = Instant::now() + period;
--                                        break;
--                                    }
-+                                    handle_backdrop(g, &mut sheets, d);
-                                 }
-                                 // The frame notice is waited for right after: kept for the
-                                 // next round, that wait would not see it and would run out.
-@@ -5080,17 +5079,14 @@
-                     }
-                 }
-             }
--            // With a lens: if the capture of the last presented frame has not arrived yet, it
--            // waits for it —it arrives in less than a refresh— and paints afterwards.
--            // If it was only watching, that capture is forgotten and it paints.
-+            // With a lens: if the capture of a presented frame has not arrived yet, it paints
-+            // anyway, with the background it has; the capture is of the canvas it was asked
-+            // with (`Lens::asked`), and taken in on whichever round it arrives by. Waiting for it
-+            // cost a refresh each time. If it was only watching, that capture is forgotten.
-             if l.lens.is_some() {
-                 match l.capture {
-                     // It arrives in less than a refresh. If it takes longer, it has been lost.
--                    crate::gpu::BackdropCapture::AfterPresent if l.capture_since().elapsed() < Duration::from_millis(100) => {
--                        skip(l);
--                        up_to_date += 1;
--                        continue;
--                    }
-+                    crate::gpu::BackdropCapture::AfterPresent if l.capture_since().elapsed() < Duration::from_millis(100) => {}
-                     crate::gpu::BackdropCapture::AfterPresent => l.cancel_backdrop(),
-                     crate::gpu::BackdropCapture::Watching => l.cancel_backdrop(),
-                     crate::gpu::BackdropCapture::Idle => {}
-@@ -5156,7 +5152,14 @@
-             // scene on a 165 Hz monitor and a 60 Hz one went at 60 on both—.
-             // Not beyond a while: what is not shown is never answered.
-             let others = !l.drives_pace && g.uses_mailbox() && !op.no_vsync && !op.naive;
--            if others && l.open && in_flight.iter().any(|f| f.0 == l.id && f.1.elapsed() < Duration::from_millis(100)) {
-+            // One frame due by now —most of a refresh of its own monitor on its way— is not waited
-+            // for, once: Hyprland answers the frame it was handed after a capture of the screen
-+            // one refresh late, and skipping for it lost one frame for every capture.
-+            ahead.retain(|a| in_flight.contains(a));
-+            let due = Duration::from_secs_f64(750.0 / l.pace_mhz() as f64);
-+            let waiting = in_flight.iter().find(|f| f.0 == l.id && f.1.elapsed() < Duration::from_millis(100)).copied();
-+            let goes_ahead = waiting.is_some_and(|f| f.1.elapsed() >= due && !ahead.contains(&f));
-+            if others && l.open && waiting.is_some() && !goes_ahead {
-                 if !owed.contains(&l.id) {
-                     owed.push(l.id);
-                 }
-@@ -5192,7 +5195,9 @@
-                     lens.painted_ours(ours.as_deref());
-                 }
-             }
--            if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
-+            if was_painted && others && goes_ahead {
-+                ahead.extend(waiting);
-+            } else if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
-                 in_flight.retain(|f| f.0 != l.id);
-                 in_flight.push((l.id, Instant::now()));
-             }
-@@ -5206,7 +5211,9 @@
-                 let p = pace(l);
-                 // A panel grows on every frame it drops: what it uncovers is taken at most every 150 ms, not on each one.
-                 let grew = l.glass_grew && !p.held && p.since >= p.interval.min(std::time::Duration::from_millis(150));
--                if p.after_paint(nudge) || grew {
-+                // (One on its way: the next is owed, not asked over it, and its arrival wakes the render.)
-+                let on_way = l.capture == crate::gpu::BackdropCapture::AfterPresent;
-+                if !on_way && (p.after_paint(nudge) || grew) {
-                     l.request_backdrop(false);
-                     l.capture_owed = false;
-                     l.glass_grew &= l.capture != crate::gpu::BackdropCapture::AfterPresent;
-@@ -5215,7 +5222,7 @@
-                     // And a round when the interval is over, to take it (see the still ones, below): with nothing
-                     // else waking the render, what it owes was only taken when something made it paint again, and
-                     // the glass kept showing what was behind it before (#118).
--                    if !p.held {
-+                    if !p.held && !on_way {
-                         appointments.push(Instant::now() + p.interval.saturating_sub(p.since) + Duration::from_millis(1));
-                     }
-                 }
+diff --git a/src/gpu.rs b/src/gpu.rs
+index 8ccb57f..f0aff65 100644
+--- a/src/gpu.rs
++++ b/src/gpu.rs
+@@ -7453,6 +7453,9 @@ impl Sheet {
+ 
+     pub fn cancel_backdrop(&mut self) {
+         self.window.cancel_backdrop();
++        if let Some(lens) = &mut self.lens {
++            lens.forget_asked();
++        }
+         self.capture = BackdropCapture::Idle;
+         self.capture_forced = false;
+         self.watch_replaced = false;
+diff --git a/src/lens.rs b/src/lens.rs
+index 2ab30a1..e650f62 100644
 --- a/src/lens.rs
 +++ b/src/lens.rs
-@@ -130,10 +130,13 @@
+@@ -162,10 +162,13 @@ pub const WARM_UP_TIME: std::time::Duration = std::time::Duration::from_millis(1
  
  pub struct Lens {
      pub px: (u32, u32),
@@ -124,7 +32,7 @@
      capture: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
      /// The unmixed background, in two to go back and forth: each time the one
      /// that is not the current one is written, reading the current one where
-@@ -206,9 +209,10 @@
+@@ -236,9 +239,10 @@ impl Lens {
          let background = || texture(d, "background", px, wgpu::TextureFormat::Rgba8Unorm, U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::COPY_SRC | U::COPY_DST);
          Lens {
              px,
@@ -136,7 +44,7 @@
              capture: None,
              backgrounds: [background(), background()],
              current: 0,
-@@ -250,9 +254,15 @@
+@@ -279,9 +283,15 @@ impl Lens {
      pub fn asked(&mut self) {
          let now = std::mem::replace(&mut self.ours_now, Some(Vec::new()));
          self.ours_asked = join_ours(self.ours_asked.take(), now.as_deref());
@@ -153,7 +61,7 @@
      pub fn next(&self) -> usize {
          self.next
      }
-@@ -271,7 +281,7 @@
+@@ -300,7 +310,7 @@ impl Lens {
              wgpu::Extent3d { width: w.min(screen.width()), height: h.min(screen.height()), depth_or_array_layers: 1 },
          );
          self.presented = Some(self.next);
@@ -162,7 +70,7 @@
      }
  
      /// A capture of the box `bounds` arrives (logical pixels of the surface):
-@@ -281,7 +291,7 @@
+@@ -310,7 +320,7 @@ impl Lens {
          if self.fixed.is_some() {
              return false;
          }
@@ -171,15 +79,120 @@
              said(|c| c.unpresented += 1);
              return false;
          };
---- a/src/gpu.rs
-+++ b/src/gpu.rs
-@@ -5550,6 +5550,9 @@
- 
-     pub fn cancel_backdrop(&mut self) {
-         self.window.cancel_backdrop();
-+        if let Some(lens) = &mut self.lens {
-+            lens.forget_asked();
-+        }
-         self.capture = BackdropCapture::Idle;
-         self.capture_forced = false;
-         self.watch_replaced = false;
+diff --git a/src/render.rs b/src/render.rs
+index ac0b960..4b2ded6 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -605,6 +605,8 @@ pub fn run(
+     // never waited for); and those that skipped a round waiting, to paint as
+     // soon as theirs arrives. See where they are painted.
+     let mut in_flight: Vec<(u32, Instant)> = Vec::new();
++    // The frames on their way that a sheet has already painted one more after (see where they are painted).
++    let mut ahead: Vec<(u32, Instant)> = Vec::new();
+     // The surfaces that answered a frame since the last round (see `Sheet::unseen`).
+     let mut seen_again: Vec<u32> = Vec::new();
+     let mut answers: Vec<u32> = Vec::new();
+@@ -6609,10 +6611,10 @@ pub fn run(
+                     next_frame = right_now + period;
+                 }
+                 if next_frame > right_now {
+-                    // While waiting, the capture that a sheet with a lens
+-                    // needed in order to paint may arrive: then it is painted right away, without waiting
+-                    // for the clock, or its step and the compositor's drift out of phase and
+-                    // one out of every two gets painted.
++                    // While waiting, the capture a sheet with a lens asked may arrive: it is taken in, and
++                    // painted on the clock's step like everything else. Painting it the moment it arrived
++                    // moved the step to the compositor's paint, where the frame just presented was still not
++                    // answered, and one round in three was lost (39 a second on a 60 Hz monitor).
+                     let awaits_capture = sheets.iter().any(|l| l.capture == crate::gpu::BackdropCapture::AfterPresent);
+                     if awaits_capture {
+                         loop {
+@@ -6623,16 +6625,7 @@ pub fn run(
+                             }
+                             match rx.recv_timeout(left) {
+                                 Ok(ToRender::Backdrop(d)) => {
+-                                    // Not with a `rate:` below the screen's: every capture that
+-                                    // came in was a frame of its own on top of the clock's, so a
+-                                    // glass with something moving behind it painted as often as the
+-                                    // compositor did whatever its scene asked (`rate: 60` on a
+-                                    // 165 Hz screen gave 82 frames a second, and `rate: 55`, 78).
+-                                    // What the capture changed is owed (`owe`), and is painted at the step.
+-                                    if handle_backdrop(g, &mut sheets, d) && !slowed {
+-                                        next_frame = crate::clock::now() + period;
+-                                        break;
+-                                    }
++                                    handle_backdrop(g, &mut sheets, d);
+                                 }
+                                 // The frame notice is waited for right after: kept for the
+                                 // next round, that wait would not see it and would run out.
+@@ -6874,17 +6867,14 @@ pub fn run(
+                     }
+                 }
+             }
+-            // With a lens: if the capture of the last presented frame has not arrived yet, it
+-            // waits for it —it arrives in less than a refresh— and paints afterwards.
+-            // If it was only watching, that capture is forgotten and it paints.
++            // With a lens: if the capture of a presented frame has not arrived yet, it paints
++            // anyway, with the background it has; the capture is of the canvas it was asked
++            // with (`Lens::asked`), and taken in on whichever round it arrives by. Waiting for it
++            // cost a refresh each time. If it was only watching, that capture is forgotten.
+             if l.lens.is_some() {
+                 match l.capture {
+                     // It arrives in less than a refresh. If it takes longer, it has been lost.
+-                    crate::gpu::BackdropCapture::AfterPresent if crate::clock::since(l.capture_since()) < Duration::from_millis(100) => {
+-                        skip(l);
+-                        up_to_date += 1;
+-                        continue;
+-                    }
++                    crate::gpu::BackdropCapture::AfterPresent if crate::clock::since(l.capture_since()) < Duration::from_millis(100) => {}
+                     crate::gpu::BackdropCapture::AfterPresent => l.cancel_backdrop(),
+                     crate::gpu::BackdropCapture::Watching => l.cancel_backdrop(),
+                     crate::gpu::BackdropCapture::Idle => {}
+@@ -6955,7 +6945,15 @@ pub fn run(
+             // and went at half the rate (30 fps on the second of two 60 Hz
+             // monitors). At the same rate it keeps up with the pace by itself.
+             let others = !l.drives_pace && g.uses_mailbox() && !op.no_vsync && !op.naive;
+-            if others && waits_for_its_last_frame(l.pace_mhz(), lead_mhz) && l.open && in_flight.iter().any(|f| f.0 == l.id && crate::clock::since(f.1) < Duration::from_millis(100)) {
++            // One frame due by now —most of a refresh of its own monitor on its way— is not waited
++            // for, once: Hyprland answers the frame it was handed after a capture of the screen
++            // one refresh late, and skipping for it lost one frame for every capture.
++            ahead.retain(|a| in_flight.contains(a));
++            let due = Duration::from_secs_f64(750.0 / l.pace_mhz() as f64);
++            let waiting = in_flight.iter().find(|f| f.0 == l.id && crate::clock::since(f.1) < Duration::from_millis(100)).copied();
++            let goes_ahead = waiting.is_some_and(|f| crate::clock::since(f.1) >= due && !ahead.contains(&f));
++            let paced = others && waits_for_its_last_frame(l.pace_mhz(), lead_mhz);
++            if paced && l.open && waiting.is_some() && !goes_ahead {
+                 if !owed.contains(&l.id) {
+                     owed.push(l.id);
+                 }
+@@ -6981,7 +6979,9 @@ pub fn run(
+                     lens.painted_ours(ours.as_deref());
+                 }
+             }
+-            if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
++            if was_painted && paced && goes_ahead {
++                ahead.extend(waiting);
++            } else if was_painted && ((others && answers.contains(&l.id)) || (fifo && l.open)) {
+                 in_flight.retain(|f| f.0 != l.id);
+                 in_flight.push((l.id, crate::clock::now()));
+             }
+@@ -6995,7 +6995,9 @@ pub fn run(
+                 let p = pace(l);
+                 // A panel grows on every frame it drops: what it uncovers is taken at most every 150 ms, not on each one.
+                 let grew = l.glass_grew && !p.held && p.since >= p.interval.min(std::time::Duration::from_millis(150));
+-                if p.after_paint(nudge) || grew {
++                // (One on its way: the next is owed, not asked over it, and its arrival wakes the render.)
++                let on_way = l.capture == crate::gpu::BackdropCapture::AfterPresent;
++                if !on_way && (p.after_paint(nudge) || grew) {
+                     l.request_backdrop(false);
+                     l.capture_owed = false;
+                     l.glass_grew &= l.capture != crate::gpu::BackdropCapture::AfterPresent;
+@@ -7004,7 +7006,7 @@ pub fn run(
+                     // And a round when the interval is over, to take it (see the still ones, below): with nothing
+                     // else waking the render, what it owes was only taken when something made it paint again, and
+                     // the glass kept showing what was behind it before (#118).
+-                    if !p.held {
++                    if !p.held && !on_way {
+                         appointments.push(crate::clock::now() + p.interval.saturating_sub(p.since) + Duration::from_millis(1));
+                     }
+                 }

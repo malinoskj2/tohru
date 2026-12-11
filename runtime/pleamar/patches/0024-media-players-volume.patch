@@ -1,8 +1,8 @@
 diff --git a/docs/10-luau-logic.md b/docs/10-luau-logic.md
-index 6ab1200..528d9ed 100644
+index ff5da63..22f2d8e 100644
 --- a/docs/10-luau-logic.md
 +++ b/docs/10-luau-logic.md
-@@ -193,8 +193,8 @@ On a machine with no sound server it says so once, and nothing is heard.
+@@ -472,8 +472,8 @@ costs nothing. YUV from a camera is made colour as the camera says it is
  | `sys.call("thumbnails.live", ids)` · `("thumbnails.live", "all")` · `("thumbnails.live")` | which windows to copy live, for an overview that shows them moving: up to 30 times a second, and only when they change, straight to the image that draws them, at its size. The same arguments as `thumbnails.want`, and the two do not mix: a window in either is copied, live if it is in this one. A window moved between the two keeps its picture until it next changes, except that one no longer live becomes a file straight away. Live costs more: ask for the ones shown | |
  | `sys.ask("capture.pixel", x, y)` · `("capture.pixel", x, y, screen.name)` | the colour at that point, `"#rrggbb"`: a colour picker. Without a monitor, `x` and `y` are on the desktop, in the compositor's logical units, and the monitor that holds them is found; with one, inside that monitor, as a full-screen surface's `pointer.x` and `pointer.y` read them. A point on no monitor, or outside the one named, is an error that says so | `services: "capture"`; Linux: wlr-screencopy (wlroots compositors, Hyprland, niri, pleamar-wm), a small region around the point; where there is none, ext-image-copy-capture's output source. Either way the copy is made upright here and the pixel is the one the point is on at the monitor's scale (fractional too). Each call waits for the compositor's next frame, so ask once per pick, not every frame. On a connection of its own |
  | `sys.ask("capture.freeze", screen.name)` | the whole monitor as it is now, kept in memory: answers its name, `capture:DP-1?3`, which `image … = from` paints like a live window's frame (a very large one a little softer, as any live image). What a region picker draws under its rectangle, so that what is being picked does not move. A monitor's last freeze is kept until the next one of that monitor replaces it. An unknown monitor is an error that names the ones there are | `services: "capture"`; ext-image-copy-capture's output source, or wlr-screencopy where there is none; made upright on a turned monitor. A surface with `captures: hidden` is left out of both, by the compositor that honours it (pleamar-wm) |
@@ -10,14 +10,14 @@ index 6ab1200..528d9ed 100644
 -| `sys.call("media.toggle")` · `("media.next")` · `("media.previous")` · `("media.seek", 95)` · `("media.step", -10)` · `("media.choose", id)` | to the player being reported; `media.seek` goes to that second of the song and `media.step` that many seconds from where it is, back if negative, both held inside the song where the player says how long it is (with no `length`, only above 0) —an error if it cannot seek (`can_seek`), or does not say where it is—, and the new `position` comes back as a report; `media.choose` pins which one that is (an `id` from `players`), `""` lets it choose again | `services: "media.seek"`, `"media.step"` or `"media.*"`; MPRIS's `SetPosition` for the song playing, or `Seek` where the player gives no `mpris:trackid` |
 +| `media` | `{ playing, title, artist, album, length, position, rate, can_seek, art, player }`; `length` and `position` in seconds (0 if the player does not say), `position` as of the report —carry it on at `rate` while `playing`, see the recipe *How far into the song*—, `can_seek` whether the player lets `media.seek` move it (a live stream does not), `art` the cover as a path a scene can paint (`image cover = from art_text`): a `file://` URL as its path, a `data:` one written once into `$XDG_RUNTIME_DIR/pleamar/media/`, an `http(s)` one left as the player said it; `volume` the player's own, 0 to 1, or -1 where it does not say; with no players, `player = ""`; `players = { { id, name, playing, chosen, title, artist, art }, … }`, all of them, `name` being the player's `Identity` | Linux: MPRIS over D-Bus (`zbus`), without asking every so often |
 +| `sys.call("media.toggle")` · `("media.next")` · `("media.previous")` · `("media.seek", 95)` · `("media.step", -10)` · `("media.volume", 0.6)` · `("media.choose", id)` | to the player being reported; `media.seek` goes to that second of the song and `media.step` that many seconds from where it is, back if negative, both held inside the song where the player says how long it is (with no `length`, only above 0) —an error if it cannot seek (`can_seek`), or does not say where it is—, and the new `position` comes back as a report; `media.volume` sets the player's own volume, an error where it has none (`volume` is -1); `media.choose` pins which one that is (an `id` from `players`), `""` lets it choose again | `services: "media.seek"`, `"media.step"` or `"media.*"`; MPRIS's `SetPosition` for the song playing, or `Seek` where the player gives no `mpris:trackid` |
- | `notifications` | `{ { id, app, title, body, icon, image, urgency, time, actions = { { key, label } } }, … }`, the newest first. `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
+ | `notifications` | `{ { id, app, title, body, icon, image, urgency, time, desktop, actions = { { key, label } } }, … }`, the newest first. `desktop` is the `desktop-entry` hint (`com.mitchellh.ghostty`), `""` if it gave none: GLib's applications send it and leave `app` empty. `icon` is the application's; `image` the picture it brings —the sender's photo—, a file even when it arrives as pixels (`image-data`); `time` when it arrived, in seconds since 1970. There can only be one receiver: the newest shell takes them from an older one (which gets them back when it leaves); behind a daemon that will not give them up, it waits in the queue. **Returns `false` only without a session bus** | Linux: pleamar is the `org.freedesktop.Notifications` server |
  | `sys.call("notifications.dismiss", id)` · `("notifications.invoke", id, "default")` · `("notifications.clear")` | dismiss, press one of its buttons (the application finds out), empty | |
  | `sys.ask("auth.check", password)` | is that the password of whoever owns the session? `true` or `false`. It is what a lock screen needs to open. A wrong one takes a couple of seconds, on purpose, and the system counts it like any other failed login | `services: "auth"` |
 diff --git a/docs/11-language-reference.md b/docs/11-language-reference.md
-index 8ea401e..2fcbcc9 100644
+index fccfc72..1356735 100644
 --- a/docs/11-language-reference.md
 +++ b/docs/11-language-reference.md
-@@ -361,7 +361,7 @@ service tray { list: icons }
+@@ -405,7 +405,7 @@ service tray { list: icons }
  | `network` | `networks`: `{ ssid, strength, secure, known, active }`, the strongest first |
  | `bluetooth` | `devices`: `{ name, address, paired, connected, battery, icon }` |
  | `audio` | `outputs` · `inputs`: `{ id, name, default }`; `apps`: `{ id, name, icon, binary, title, volume, muted, playing }`, what is playing, one per stream |
@@ -26,7 +26,7 @@ index 8ea401e..2fcbcc9 100644
  | `window` | `list`: `{ id, title, class, monitor, active, minimized, fullscreen, maximized }` (compositors with wlr-foreign-toplevel) |
  | `workspaces` | `list`: `{ id, name, windows, monitor, active }` |
  | `apps` | `list`: `{ name, exec, icon, id, wmclass, local_name, categories, generic_name, comment, keywords, terminal, actions }`; `actions`: `{ id, name, local_name, exec, icon }` |
-@@ -1942,7 +1942,7 @@ services.battery: present percent charging
+@@ -2449,7 +2449,7 @@ services.battery: present percent charging
  services.brightness: present level
  services.network: online kind name strength wifi error networks
  services.bluetooth: present powered discovering devices pairing pairing_id pairing_address pairing_name pairing_code
@@ -34,12 +34,12 @@ index 8ea401e..2fcbcc9 100644
 +services.media: playing title artist album length position rate can_seek art volume player players
  services.window: title class monitor fullscreen maximized list
  services.thumbnails: list capturing
- services.workspaces: active list
+ services.video: picture path loaded playing ended position duration width height has_sound volume muted looping speed audio_tracks audio_track audio_name subtitles subtitle subtitle_name error
 diff --git a/src/language/vocabulary.rs b/src/language/vocabulary.rs
-index 7e04f41..837581d 100644
+index 6c0d468..939c67c 100644
 --- a/src/language/vocabulary.rs
 +++ b/src/language/vocabulary.rs
-@@ -137,7 +137,7 @@ pub const SERVICES: &[(&str, &[&str])] = &[
+@@ -140,7 +140,7 @@ pub const SERVICES: &[(&str, &[&str])] = &[
      ("brightness", &["present", "level"]),
      ("network", &["online", "kind", "name", "strength", "wifi", "error", "networks"]),
      ("bluetooth", &["present", "powered", "discovering", "devices", "pairing", "pairing_id", "pairing_address", "pairing_name", "pairing_code"]),
@@ -47,12 +47,12 @@ index 7e04f41..837581d 100644
 +    ("media", &["playing", "title", "artist", "album", "length", "position", "rate", "can_seek", "art", "volume", "player", "players"]),
      ("window", &["title", "class", "monitor", "fullscreen", "maximized", "list"]),
      ("thumbnails", &["list", "capturing"]),
-     ("workspaces", &["active", "list"]),
+     ("video", &["picture", "path", "loaded", "playing", "ended", "position", "duration", "width", "height", "has_sound", "volume", "muted", "looping", "speed", "audio_tracks", "audio_track", "audio_name", "subtitles", "subtitle", "subtitle_name", "error"]),
 diff --git a/src/platform/mod.rs b/src/platform/mod.rs
-index bbf0db6..80e0179 100644
+index 47af3ab..c01f866 100644
 --- a/src/platform/mod.rs
 +++ b/src/platform/mod.rs
-@@ -43,7 +43,7 @@ pub enum SysValue {
+@@ -42,7 +42,7 @@ pub enum SysValue {
  ///  · `battery`    → `{ present, percent, charging }`
  ///  · `network`    → `{ online, kind = "wired" | "wifi" | "none", name, strength, wifi, networks }` (see `networkmanager`)
  ///  · `bluetooth`  → `{ present, powered, discovering, devices, pairing, pairing_id, … }` (see `bluez`)

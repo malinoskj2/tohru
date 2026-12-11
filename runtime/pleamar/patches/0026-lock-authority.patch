@@ -1,16 +1,16 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index d7dc4e6..3a1660a 100644
+index f5b1874..b0bf883 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -12,6 +12,7 @@
+@@ -32,6 +32,7 @@ macro_rules! eprint {
  mod tohru_info;
  #[cfg(feature = "luau")]
  mod tohru_settings;
 +mod tohru_lock;
  pub mod scene;
  mod scenes;
- mod skill;
-@@ -381,7 +382,8 @@ pub fn run_with(options: Vec<String>) {
+ mod clock;
+@@ -726,7 +727,8 @@ pub fn run_with(options: Vec<String>) {
      if std::env::var_os("PLEAMAR_NO_PORTAL").is_none() {
          crate::platform::watch_appearance(to_render.clone());
      }
@@ -20,7 +20,7 @@ index d7dc4e6..3a1660a 100644
          scenes::from_file::watch(a.scene.clone(), to_render.clone(), to_logic.clone());
      }
      let to_logic_for_commands = to_logic.clone();
-@@ -435,6 +437,11 @@ pub fn run_with(options: Vec<String>) {
+@@ -783,6 +785,11 @@ pub fn run_with(options: Vec<String>) {
              if what == "hello" {
                  return Some(format!("pleamar {} · scene {me} · pid {} · language {}.{}", env!("CARGO_PKG_VERSION"), std::process::id(), language::VERSION.0, language::VERSION.1));
              }
@@ -32,20 +32,20 @@ index d7dc4e6..3a1660a 100644
              // `wait saving == false 3s`: answered as soon as it holds, or when it is late.
              if what == "wait" {
                  let (question, answer) = std::sync::mpsc::channel();
-@@ -656,7 +663,7 @@ fn quit() -> ! {
-     }
+@@ -1114,7 +1121,7 @@ fn quit() -> ! {
+     microphone::close_all();
      #[cfg(feature = "luau")]
      logic_luau::stop_children();
--    std::process::exit(0)
-+    std::process::exit(tohru_lock::exit_code(0))
+-    leave(if failed { 1 } else { 0 })
++    leave(tohru_lock::exit_code(if failed { 1 } else { 0 }))
  }
  
- /// `kill` (SIGTERM), Ctrl+C at its terminal (SIGINT) or that terminal going
+ /// Out of the process once everything of ours is done, with what it said written out,
 diff --git a/src/logic_luau.rs b/src/logic_luau.rs
-index debae71..1c87a6a 100644
+index a124623..0b66421 100644
 --- a/src/logic_luau.rs
 +++ b/src/logic_luau.rs
-@@ -1400,7 +1400,11 @@ impl LuauScript {
+@@ -2170,7 +2170,11 @@ impl LuauScript {
          g.set("json", json)?;
  
          if self.prefix.is_none() && std::env::var("TOHRU_SHELL").as_deref() == Ok("1") {
@@ -59,10 +59,10 @@ index debae71..1c87a6a 100644
          }
  
 diff --git a/src/platform/mod.rs b/src/platform/mod.rs
-index bbf0db6..6978854 100644
+index c01f866..a0783e5 100644
 --- a/src/platform/mod.rs
 +++ b/src/platform/mod.rs
-@@ -1351,7 +1351,7 @@ pub fn gamepad(_: usize) -> Option<SysValue> {
+@@ -1863,7 +1863,7 @@ pub fn gamepad(_: usize) -> Option<SysValue> {
      None
  }
  #[cfg(target_os = "linux")]
@@ -72,18 +72,18 @@ index bbf0db6..6978854 100644
  mod notifications;
  #[cfg(target_os = "linux")]
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index ac43fda..28950a7 100644
+index dbcd118..87d32f3 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
-@@ -1548,7 +1548,16 @@ pub fn lock_screen(which: usize, what: Option<((u32, u32), (f32, f32), Screens)>
-     let Some(c) = LOCKS.get() else { return };
-     let mut engaged = c.engaged.lock().unwrap();
-     let Some((bounds, origin, screens)) = what else {
+@@ -2040,7 +2040,16 @@ pub fn lock_screen(copies: Vec<(usize, ((u32, u32), (f32, f32), Screens))>) -> b
+     let Some(c) = LOCKS.get() else { return false };
+     let mut engaged = c.engaged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+     if copies.is_empty() {
 +        // A cycle the compositor has not ended goes only with a permit (`crate::tohru_lock`).
 +        let permitted = crate::tohru_lock::may_release();
 +        if engaged.is_some() && crate::tohru_lock::active() && !permitted {
 +            eprintln!("lock   · release without an accepted password refused: the session stays locked");
-+            return;
++            return true;
 +        }
          if let Some(e) = engaged.take() {
 +            if permitted {
@@ -92,9 +92,9 @@ index ac43fda..28950a7 100644
              e.lock.unlock();
              drop(e);
              let _ = c.connection.flush();
-@@ -1560,7 +1569,10 @@ pub fn lock_screen(which: usize, what: Option<((u32, u32), (f32, f32), Screens)>
-         return;
+@@ -2053,7 +2062,10 @@ pub fn lock_screen(copies: Vec<(usize, ((u32, u32), (f32, f32), Screens))>) -> b
      }
+     let copies: Vec<LockCopy> = copies.into_iter().map(|(which, (bounds, origin, screens))| LockCopy { which, bounds, origin, screens }).collect();
      let lock = match c.manager.lock(&c.qh) {
 -        Ok(l) => l,
 +        Ok(l) => {
@@ -103,8 +103,8 @@ index ac43fda..28950a7 100644
 +        }
          Err(_) => {
              eprintln!("lock   · this compositor has no ext-session-lock: the session cannot be locked from here");
-             return;
-@@ -2286,11 +2298,13 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
+             return true;
+@@ -2981,11 +2993,13 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
      /// The compositor confirms it: now, and not before, the session is locked.
      fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: smithay_client_toolkit::session_lock::SessionLock) {
          println!("lock   · the session is locked");
@@ -119,10 +119,10 @@ index ac43fda..28950a7 100644
      }
      fn configure(
 diff --git a/src/render.rs b/src/render.rs
-index a1cb1ab..b1d4c98 100644
+index 4c44d46..9df16ce 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -543,6 +543,7 @@ pub fn run(
+@@ -631,6 +631,7 @@ pub fn run(
      let mut popups: Vec<Option<[i32; 4]>> = Vec::new();
      // The lock surfaces that are engaged (or requested).
      let mut locks: Vec<usize> = Vec::new();
@@ -130,26 +130,18 @@ index a1cb1ab..b1d4c98 100644
      let mut uniforms = [0f32; N_UNIFORMS];
      let mut size = (720.0f32, 224.0f32);
      // If `--record` was asked for, the header is written once.
-@@ -1235,7 +1236,17 @@ pub fn run(
-                     }
-                 }
-                 ToRender::Text(name, value) => match scene.texts.iter().position(|t| t.0 == name) {
--                    Some(i) => texts[i] = value,
-+                    Some(i) => {
+@@ -1647,6 +1648,10 @@ pub fn run(
+                             ed.cursor = value.len();
+                             ed.anchor = value.len();
+                         }
 +                        // While locked, what a field held is overwritten before it goes: it may be a password.
 +                        if crate::tohru_lock::active() {
 +                            crate::tohru_lock::zero(&mut texts[i]);
 +                        }
-+                        if let Some(e) = editing.as_mut().filter(|e| e.field == i) {
-+                            e.cursor = e.cursor.min(value.len());
-+                            e.anchor = e.anchor.min(value.len());
-+                        }
-+                        texts[i] = value;
-+                    }
+                         texts[i] = value;
+                     }
                      None => eprintln!("render · I don't know the text '{name}'"),
-                 },
-                 ToRender::Fact(name, v) => match scene.facts.iter().position(|h| h.0 == name) {
-@@ -1259,6 +1270,10 @@ pub fn run(
+@@ -1682,6 +1687,10 @@ pub fn run(
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }
@@ -160,10 +152,10 @@ index a1cb1ab..b1d4c98 100644
                  }
                  ToRender::PopupClosed(k) => {
                      // They have clicked outside: first what was painting in it is released, then it.
-@@ -2106,16 +2121,38 @@ pub fn run(
-             if let Some(ed) = editing.as_mut().filter(|e| !ruled && draw.fields.iter().any(|f| f.text == e.field && !f.passive)) {
-                 let k = ed.field;
-                 let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
+@@ -3011,16 +3020,38 @@ pub fn run(
+                         continue;
+                     }
+                 }
 +                // A password typed while locked: one buffer, big enough not to be copied as it grows,
 +                // and the logic is told only how long it is.
 +                let guarded = secret && crate::tohru_lock::active();
@@ -173,16 +165,16 @@ index a1cb1ab..b1d4c98 100644
 +                    crate::tohru_lock::zero(&mut texts[k]);
 +                    texts[k] = roomy;
 +                }
-                 match ed.handle_key(&mut texts[k], &name, typed.as_deref(), mods, secret) {
+                 match ed.handle_key(&mut texts[k], &name, typed.as_deref(), mods, secret, lines) {
                      KeyOutcome::Changed => {
-                         last_key = Instant::now();
+                         last_key = crate::clock::now();
 -                        let _ = to_logic.send(Event::Text(scene.texts[k].0, texts[k].clone()));
 +                        let told = if guarded { crate::tohru_lock::masked(&texts[k]) } else { texts[k].clone() };
 +                        let _ = to_logic.send(Event::Text(scene.texts[k].0, told));
                          continue;
                      }
                      KeyOutcome::Moved => {
-                         last_key = Instant::now();
+                         last_key = crate::clock::now();
                          continue;
                      }
 +                    KeyOutcome::Submitted if guarded => {
@@ -198,9 +190,9 @@ index a1cb1ab..b1d4c98 100644
 +                        continue;
 +                    }
                      KeyOutcome::Submitted => {
-                         submitted.push(k);
-                         let _ = to_logic.send(Event::Submit(scene.texts[k].0, texts[k].clone()));
-@@ -3909,11 +3946,23 @@ pub fn run(
+                         // The key that sends is still a key the logic hears go down —once, and
+                         // up when let go—, before the submit: `held("Return")` is true at the
+@@ -5354,7 +5385,11 @@ pub fn run(
          // The lock ones are not put up: they are engaged when their `open:` becomes
          // true and removed when it stops being so. When removing them, first what was
          // being painted on them is released and then them, like a popup.
@@ -210,6 +202,15 @@ index a1cb1ab..b1d4c98 100644
 +        // does not act on within its grace releases the lock all the same.
 +        let overdue = crate::tohru_lock::release_overdue();
 +        let want: Vec<(usize, bool)> = scene.surfaces.iter().enumerate().filter(|(_, s)| s.lock_screen).map(|(k, _)| (k, open(k) && !overdue)).collect();
+         // The copies of a lock with `screens: each` are asked all together: every monitor gets
+         // its own copy's face when the lock is engaged. Only once it is really asked: a scene
+         // that starts locked asks before the Wayland side is ready, and it was taken as asked
+@@ -5369,9 +5404,17 @@ pub fn run(
+             .collect();
+         if !starting.is_empty() && locks.is_empty() && crate::platform::lock_screen(starting.clone()) {
+             locks.extend(starting.iter().map(|(k, _)| *k));
++            lock_refusal_said = false;
+         }
          for (k, wants) in want {
              let was = locks.contains(&k);
 +            if !wants && was && crate::tohru_lock::active() && !crate::tohru_lock::may_release() {
@@ -219,13 +220,10 @@ index a1cb1ab..b1d4c98 100644
 +                }
 +                continue;
 +            }
-             if wants && !was {
-                 locks.push(k);
-+                lock_refusal_said = false;
-                 let s = &scene.surfaces[k];
-                 crate::platform::lock_screen(k, Some(((s.width, s.height), s.origin, s.screens.clone())));
-             } else if !wants && was {
-@@ -3926,6 +3975,10 @@ pub fn run(
+             if !wants && was {
+                 locks.retain(|x| *x != k);
+                 sheets.retain(|l| !(l.view.surface == k && l.view.popup.is_none()));
+@@ -5384,6 +5427,10 @@ pub fn run(
                  if let Some(h) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                      facts[h] = 0.0;
                  }
@@ -237,10 +235,10 @@ index a1cb1ab..b1d4c98 100644
          }
          let open = |k: usize| scene.surfaces.get(k).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
 diff --git a/src/scenes/from_file.rs b/src/scenes/from_file.rs
-index c9198f3..06b5155 100644
+index b7afc63..55b43bb 100644
 --- a/src/scenes/from_file.rs
 +++ b/src/scenes/from_file.rs
-@@ -164,7 +164,11 @@ fn logic_path_for(path: &str) -> String {
+@@ -343,7 +343,11 @@ fn logic_path_for(path: &str) -> String {
  /// `PLEAMAR_NO_RELAUNCH=1` turns it off, for whoever does not want updating the
  /// package to restart their bar.
  fn watch_binary() {

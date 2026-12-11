@@ -1,6 +1,8 @@
+diff --git a/src/render.rs b/src/render.rs
+index 70ba2b2..ac0b960 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -2096,7 +2096,12 @@
+@@ -2982,7 +2982,12 @@ pub fn run(
              // shortcut— goes on to the rules and to the logic. Only a field that is
              // drawn now: a hidden one (a search that is closed) takes nothing, or
              // in a window manager no window could be typed into.
@@ -12,5 +14,5 @@
 +                && scene.rules.iter().any(|r| matches!(&r.when, Trigger::Key(t) if *t == name) && r.guard.as_ref().is_none_or(|g| g.is_true(Ctx { props: &props, facts: &facts, seen: None })));
 +            if let Some(ed) = editing.as_mut().filter(|e| !ruled && draw.fields.iter().any(|f| f.text == e.field && !f.passive)) {
                  let k = ed.field;
-                 let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
-                 match ed.handle_key(&mut texts[k], &name, typed.as_deref(), mods, secret) {
+                 let placed = draw.fields.iter().find(|f| f.text == k);
+                 let secret = placed.is_some_and(|f| f.secret);

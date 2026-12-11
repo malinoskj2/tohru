@@ -1,14 +1,17 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index e9fffd6..cb132e1 100644
+index 1dd89ff..15f1345 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -61,3 +61,6 @@ cosmic-text = { version = "0.19.0", default-features = false, features = ["fontc
- [features]
- default = ["luau"]
- luau = ["dep:mlua"]
+@@ -125,6 +125,9 @@ mimalloc = ["dep:mimalloc"]
+ # which can't sit beside mimalloc: they are built only when asked, with
+ # `--no-default-features --features luau,accessibility,heap-count`.
+ heap-count = []
 +# Lets TOHRU_TEST_PAM_CONFDIR point the locker at a private PAM service for nested
 +# compositor checks. Never enabled in a shipped build.
 +tohru-test-pam = []
+ 
+ [[example]]
+ name = "scene-memory"
 diff --git a/src/platform/auth.rs b/src/platform/auth.rs
 index 1685bc3..47674ff 100644
 --- a/src/platform/auth.rs
