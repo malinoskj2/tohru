@@ -39,4 +39,4 @@ echo "wall time: ${elapsed} s (tool total: $(grep -m1 '^total ' "$out/timings.tx
 echo "exit: $status"
 echo "output: $out"
 echo "log: $log"
-[[ $status -eq 0 && $compositor == Hyprland\ * ]]
+[[ $status -eq 0 && $compositor == Hyprland\ [0-9]* ]]
