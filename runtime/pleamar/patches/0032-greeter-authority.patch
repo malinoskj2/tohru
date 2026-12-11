@@ -88,7 +88,7 @@ index 87d32f3..099ff39 100644
                          continue;
                      }
 diff --git a/src/render.rs b/src/render.rs
-index 9df16ce..1072ee0 100644
+index 77dc159..4c2159e 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -1648,8 +1648,8 @@ pub fn run(
@@ -139,6 +139,20 @@ index 9df16ce..1072ee0 100644
                          continue;
                      }
                      KeyOutcome::Submitted => {
+@@ -8107,10 +8113,10 @@ fn word_right(t: &str, b: usize) -> usize {
+     t.len()
+ }
+ 
+-/// A password typed while locked: no input method writes in it, so that it
+-/// never reaches the logic, nor a copy of it left unzeroed.
++/// A password typed while locked or greeting: no input method writes in it, so
++/// that it never reaches the logic, nor a copy of it left unzeroed.
+ fn password_guarded(secret: bool) -> bool {
+-    secret && crate::tohru_lock::active()
++    secret && (crate::tohru_lock::active() || crate::tohru_greeter::greeter())
+ }
+ 
+ /// What an input method did to the field being written in, and what the logic
 diff --git a/src/scenes/from_file.rs b/src/scenes/from_file.rs
 index 55b43bb..e314841 100644
 --- a/src/scenes/from_file.rs

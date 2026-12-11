@@ -82,7 +82,7 @@ index 2e8e00a..2856213 100644
      fn configure(
          &mut self,
 diff --git a/src/render.rs b/src/render.rs
-index a9b5c9b..bd75a81 100644
+index 7a1cd73..d57cee6 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -1687,9 +1687,13 @@ pub fn run(

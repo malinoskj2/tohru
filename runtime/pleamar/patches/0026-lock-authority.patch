@@ -119,7 +119,7 @@ index dbcd118..87d32f3 100644
      }
      fn configure(
 diff --git a/src/render.rs b/src/render.rs
-index 4c44d46..9df16ce 100644
+index 4c44d46..77dc159 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -631,6 +631,7 @@ pub fn run(
@@ -152,6 +152,17 @@ index 4c44d46..9df16ce 100644
                  }
                  ToRender::PopupClosed(k) => {
                      // They have clicked outside: first what was painting in it is released, then it.
+@@ -2767,8 +2776,8 @@ pub fn run(
+             let k = ed.field;
+             let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
+             last_key = crate::clock::now();
+-            if ed.ime(&mut texts[k], input, secret) {
+-                let _ = to_logic.send(Event::Text(scene.texts[k].0, texts[k].clone()));
++            if let Some(told) = ime_to_logic(ed, &mut texts[k], input, secret) {
++                let _ = to_logic.send(Event::Text(scene.texts[k].0, told));
+             }
+         }
+         let mut submitted: Vec<usize> = Vec::new();
 @@ -3011,16 +3020,38 @@ pub fn run(
                          continue;
                      }
@@ -234,6 +245,59 @@ index 4c44d46..9df16ce 100644
              }
          }
          let open = |k: usize| scene.surfaces.get(k).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
+@@ -5801,7 +5848,7 @@ pub fn run(
+             // The input method is told which field is being written in and where its
+             // cursor is on its surface, so that its window opens beside it.
+             let ime = editing.as_ref().and_then(|e| {
+-                let f = draw.fields.iter().find(|f| f.text == e.field && !f.passive)?;
++                let f = draw.fields.iter().find(|f| f.text == e.field && !f.passive && !password_guarded(f.secret))?;
+                 let c = f.caret?;
+                 let (origin, z) = sheets.iter().filter(|s| s.open).map(|s| (s.view.bounds(), s.zoom)).find(|(b, _)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3]).map_or(((0.0, 0.0), 1.0), |(b, z)| ((b[0], b[1]), z));
+                 // In the system's measure: with a zoom, that many times further and bigger.
+@@ -8060,6 +8107,21 @@ fn word_right(t: &str, b: usize) -> usize {
+     t.len()
+ }
+ 
++/// A password typed while locked: no input method writes in it, so that it
++/// never reaches the logic, nor a copy of it left unzeroed.
++fn password_guarded(secret: bool) -> bool {
++    secret && crate::tohru_lock::active()
++}
++
++/// What an input method did to the field being written in, and what the logic
++/// is told: the field's text when it changed, and nothing in a guarded password.
++fn ime_to_logic(ed: &mut Editing, t: &mut String, input: crate::platform::ImeInput, secret: bool) -> Option<String> {
++    if password_guarded(secret) {
++        return None;
++    }
++    ed.ime(t, input, secret).then(|| t.clone())
++}
++
+ /// The field being typed into: which text, where the cursor is and from where it was
+ /// selected. In bytes, always on the boundary of a letter.
+ struct Editing {
+@@ -10151,6 +10213,21 @@ mod selection_tests {
+         assert_eq!(s, "");
+     }
+ 
++    #[test]
++    fn tohru_an_input_method_never_writes_a_guarded_password() {
++        use crate::platform::ImeInput;
++        let commit = || ImeInput { commit: Some("hunter2".into()), ..Default::default() };
++        let mut e = Editing::at(0, 0, 0);
++        let mut s = String::new();
++        assert_eq!(ime_to_logic(&mut e, &mut s, commit(), true), Some("hunter2".into()));
++        let _held = crate::tohru_lock::tests::engaged_for_test();
++        let mut e = Editing::at(0, 0, 0);
++        let mut s = String::new();
++        assert_eq!(ime_to_logic(&mut e, &mut s, commit(), true), None);
++        assert_eq!((s.as_str(), e.cursor), ("", 0));
++        assert_eq!(ime_to_logic(&mut e, &mut s, commit(), false), Some("hunter2".into()));
++    }
++
+     #[test]
+     fn a_double_click_takes_the_word() {
+         let t = "Hola, ¿qué tal? it's fine_ok";
 diff --git a/src/scenes/from_file.rs b/src/scenes/from_file.rs
 index b7afc63..55b43bb 100644
 --- a/src/scenes/from_file.rs

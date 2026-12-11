@@ -81,7 +81,7 @@ index 099ff39..03f6542 100644
  }
  
 diff --git a/src/render.rs b/src/render.rs
-index 1072ee0..a9b5c9b 100644
+index 4c2159e..7a1cd73 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -1991,6 +1991,23 @@ pub fn run(

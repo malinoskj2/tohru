@@ -269,10 +269,25 @@ fn check(password: &str, cycle: u64, verify: impl FnOnce(&str) -> Result<bool, S
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    /// A lock engaged until it is dropped, for tests outside this module.
+    pub(crate) struct Engaged(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl Drop for Engaged {
+        fn drop(&mut self) {
+            clear();
+        }
+    }
+
+    pub(crate) fn engaged_for_test() -> Engaged {
+        let guard = fresh();
+        engaged();
+        Engaged(guard)
+    }
 
     fn fresh() -> std::sync::MutexGuard<'static, ()> {
         let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
