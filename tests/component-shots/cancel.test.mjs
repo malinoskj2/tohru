@@ -12,7 +12,8 @@ trap '' TERM INT
 echo "$$ $0" >> "$CAPTURE_TEST_DIR/children"
 case "$0" in
   */sway) touch "$XDG_RUNTIME_DIR/sway-ipc.test" "$XDG_RUNTIME_DIR/wayland-1";;
-  */grim) printf 'P6\n1 1\n255\n\\000\\000\\000'; exit 0;;
+  */grim) grep -q swaybg "$CAPTURE_TEST_DIR/children" && pixel='\\377' || pixel='\\000'
+    printf "P6\n1 1\n255\n$pixel$pixel$pixel"; exit 0;;
 esac
 exec sleep 60
 `;

@@ -8,6 +8,8 @@ export type SettleOptions = {
   // The screen before the action: wait up to `change` ms for it to differ before looking for stability.
   from?: Frame;
   change?: number;
+  // Lets an action that may legitimately leave the screen as it was settle anyway instead of failing.
+  still?: boolean;
   // Settled early once the screen matches this frame (the bare desktop after a reset).
   target?: Frame;
   // Consecutive grabs that must match.
@@ -83,7 +85,7 @@ export function changes(a: Frame, b: Frame, channel = 2) {
 export class Unsettled extends Error {}
 
 export async function settle(grab: () => Promise<Frame>, options: SettleOptions = {}): Promise<Settled> {
-  const { min = 0, from, change = 2000, target, frames = 3, interval = 100, tolerance = 0, channel = 10, timeout = 15_000, signal } = options;
+  const { min = 0, from, change = 2000, still = false, target, frames = 3, interval = 100, tolerance = 0, channel = 10, timeout = 15_000, signal } = options;
   const started = Date.now();
   const wait = (ms: number) => ms > 0 ? delay(ms, undefined, { signal }) : Promise.resolve();
   await wait(min);
@@ -101,6 +103,7 @@ export async function settle(grab: () => Promise<Frame>, options: SettleOptions 
       await wait(interval);
       frame = await next();
     }
+    if (!changed && !still) throw new Unsettled(`nothing changed on screen within ${change} ms of the action`);
   }
   // Every grab in a run is compared with the run's first, so a slow fade cannot pass as still a few levels at a time.
   let run = 1;

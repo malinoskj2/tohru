@@ -51,9 +51,14 @@ test("settle first waits for the action to show, so a still screen before it sta
   assert.equal(result.frame.pixels[0], 90);
 });
 
-test("settle gives up waiting for a change after its window and settles on what is there", async () => {
+test("settle fails when the action changes nothing within its window", async () => {
+  await assert.rejects(settle(screen(frame(0)).grab, { from: frame(0), change: 30, interval: 5, frames: 2 }),
+    (error) => error instanceof Unsettled && /nothing changed on screen within 30 ms/.test(error.message));
+});
+
+test("settle settles on an unchanged screen when the step allows it", async () => {
   const s = screen(frame(0));
-  const result = await settle(s.grab, { from: frame(0), change: 30, interval: 5, frames: 2 });
+  const result = await settle(s.grab, { from: frame(0), change: 30, interval: 5, frames: 2, still: true });
   assert.equal(result.changed, false);
   assert(result.elapsed >= 30);
 });

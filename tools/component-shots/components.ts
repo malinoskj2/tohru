@@ -234,9 +234,13 @@ export const COMPONENTS: Component[] = [
   C("screen-corner", "Desktop", "A rounded screen corner drawn over the wallpaper.", async () => {}, { crop: { x: 0, y: 920, w: 240, h: 160 } }),
 
   C("panel-sound", "Panels", "Sound: output volume, devices and per-app streams.", (s) => panel(s, "sound"), { audio: true, ...water("sound") }),
-  C("panel-sound-unfolded", "Panels", "Sound, unfolded to every output and input device.", (s) => panel(s, "sound", "sound_fold_toggle"),
+  // The folded panel's water would hide the whole unfold, and the unfolded panel has none, so only opening ignores it.
+  C("panel-sound-unfolded", "Panels", "Sound, unfolded to every output and input device.", async (s) => {
+    await s.step("open sound", () => s.tohru("panel", "open", "sound"), water("sound"));
+    await s.step("sound_fold_toggle", () => s.say("tohru", "emit sound_fold_toggle"), { ignore: [] });
+  },
     // Without audio the unfolded panel is a slim, dark "Waiting for audio" strip against the dark top of the wallpaper.
-    { audio: true, minChanged: 800, ...water("sound") }),
+    { audio: true, minChanged: 800 }),
   C("panel-calendar", "Panels", "Calendar: the month at a glance.", (s) => panel(s, "calendar")),
   C("panel-calendar-day", "Panels", "Calendar with a day picked.", (s) => panel(s, "calendar", "calendar_day 18")),
   C("panel-network", "Panels", "Network: the active connection and its signal.", (s) => panel(s, "network")),

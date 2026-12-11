@@ -11,7 +11,7 @@ import { COMPONENTS, type Component } from "./components.ts";
 import { Processes, interruptible, run, signal, sleep, withSignals } from "./lifecycle.ts";
 import { gallery } from "./gallery.ts";
 import { defaultJobs, plan } from "./jobs.ts";
-import { parsePpm, settle, type Frame, type SettleOptions } from "./settle.ts";
+import { crop, parsePpm, settle, type Frame, type SettleOptions } from "./settle.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const WIDTH = 1920;
@@ -42,6 +42,7 @@ const SCRATCH = join(tmpdir(), "tcs-XXXXXX/run/hypr").length + 77 <= 107 ? tmpdi
 
 type Box = { x: number; y: number; w: number; h: number };
 const SCREEN: Box = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
+const BELOW_BAR: Box = { x: 0, y: BAR + 2, w: WIDTH, h: HEIGHT - BAR - 2 };
 
 type Step = SettleOptions & { box?: Box; ignore?: Box[] };
 
@@ -226,7 +227,11 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
   private async workspaceWindows() {
     if ((await run(["sh", "-c", "command -v foot"], this.env)).code) return;
     const hypr = Boolean(this.env.HYPRLAND_INSTANCE_SIGNATURE);
-    let count = await this.windows();
+    // -1 means the compositor did not answer yet.
+    let count = await until("the window list", async () => {
+      const now = await this.windows();
+      return now >= 0 && { now };
+    }, 15_000).then(({ now }) => now);
     for (const ws of [2, 3, 5, 1]) {
       if (hypr) await run(["hyprctl", "eval", `hl.dispatch(hl.dsp.focus({ workspace = ${ws} }))`], this.env);
       else await run(["swaymsg", `workspace ${ws}`], this.env);
@@ -236,8 +241,8 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       // Each window must map before the next workspace takes focus, or it opens there instead.
       count = await until(`a window on workspace ${ws}`, async () => {
         const now = await this.windows();
-        return now > before && now;
-      }, 15_000);
+        return now > before && { now };
+      }, 15_000).then(({ now }) => now);
     }
   }
 
@@ -290,6 +295,8 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     await until("the wallpaper owner", async () =>
       (await run([join(this.pkg, "bin/tohru-wallpaper"), "apply", this.env.TCS_OUTPUT!, this.wallpaper(name)], this.env)).code === 0, 30_000);
     await this.settle(`wallpaper ${name}`, { box: middle, target: parsePpm(image.stdout), tolerance: 500, frames: Infinity, timeout: 20_000 });
+    // The wallpaper can be drawn a second time just after it first appears; the bare desktop must outlast that.
+    await this.settle(`wallpaper ${name} still`, { box: BELOW_BAR, frames: 15 });
     await this.reset();
     this.bare = await this.frame();
     await this.grab(this.env, this.baseline);
@@ -334,7 +341,8 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       this.say("tohru", "emit assistant_menu_close", "fact osd_open false", "fact ai_streaming false", "fact ai_ready false",
                "fact ai_listening false", "fact ai_voice_failed false"),
     ]);
-    await this.settle("reset", { min: 100, frames: 4, target: this.bare, ignore });
+    // Below the bar, whose clock would otherwise keep the screen from ever matching the bare desktop.
+    await this.settle("reset", { box: BELOW_BAR, min: 100, frames: 4, target: this.bare && crop(this.bare, BELOW_BAR), ignore });
   }
 
   // The area that differs from the bare desktop, below the bar (whose clock ticks).
@@ -496,6 +504,20 @@ export async function contactSheet(out: string, shots: { component: Component; f
              process.env, 300_000);
 }
 
+type Phase = { phase?: string };
+
+// Readies the session for a component. The previous component's waiting rules are dropped first, and the wallpaper's
+// phase is only recorded once the switch has finished, so a failed switch is tried again rather than skipped.
+export async function enter(s: Pick<Session, "defaults" | "setWallpaper" | "reset">, component: Component, state: Phase) {
+  s.defaults = {};
+  if (component.phase !== state.phase) {
+    await s.setWallpaper(component.phase === "light" ? "pearl-morning" : "dusk-harbor");
+    state.phase = component.phase;
+  }
+  await s.reset(component.ignore);
+  s.defaults = { ignore: component.ignore, channel: component.channel };
+}
+
 async function shoot(s: Session, index: number, group: Component[], out: string, captured: Map<Component, string>,
                      failed: { name: string; reason: string }[], timings: string[]) {
   const tag = `[${index}]`;
@@ -508,7 +530,7 @@ async function shoot(s: Session, index: number, group: Component[], out: string,
     await s.prepare();
     await s.start();
     log(`${tag} startup ${((Date.now() - since) / 1000).toFixed(1)} s` + s.trace.map((line) => `\n      ${line}`).join(""));
-    let phase: string | undefined;
+    const state: Phase = {};
     for (const component of group) {
       const file = join(out, `${component.name}.png`);
       const began = Date.now();
@@ -516,13 +538,7 @@ async function shoot(s: Session, index: number, group: Component[], out: string,
       for (let attempt = 0; attempt < 2; attempt++) {
         const mark = s.trace.length;
         try {
-          if (component.phase !== phase) {
-            phase = component.phase;
-            await s.setWallpaper(phase === "light" ? "pearl-morning" : "dusk-harbor");
-          }
-          s.defaults = {};
-          await s.reset(component.ignore);
-          s.defaults = { ignore: component.ignore, channel: component.channel };
+          await enter(s, component, state);
           await component.run(s);
           if (component.capture) await component.capture(s, file);
           else await s.capture(component, file);
