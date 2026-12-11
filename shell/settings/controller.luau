@@ -106,7 +106,7 @@ return function(applied, publish_corner)
              editable=snapshot["shortcuts.mode"] and not snapshot["shortcuts.mode"].managed},
             {page=4, title="Shortcuts", detail=shortcut_report.owner .. " · " .. shortcut_report.state .. " · read-only", editable=false},
             {page=4, title="Refresh shortcut snapshot", detail="Read current compositor state; no configuration writes", editable=true, choice=true, operation="refresh_shortcuts"},
-            {page=3, title="Shell", detail="Tohru · pinned native Pleamar 0.7.27", editable=false},
+            {page=3, title="Shell", detail="Tohru · pinned native Pleamar 0.8.13", editable=false},
         }
         if snapshot["assistant.contextual_entrances"] then
             catalog[#catalog+1] = switch(2, "assistant.contextual_entrances", "Contextual dragon entrances")

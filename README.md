@@ -9,7 +9,7 @@
   <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <a href="#status"><img src="https://img.shields.io/badge/platform-x86__64%20%7C%20aarch64--linux-lightgrey" alt="Platform: x86_64-linux and aarch64-linux"></a>
   <a href="hyprland/README.md"><img src="https://img.shields.io/badge/Hyprland-0.57.2-58E1FF" alt="Hyprland 0.57.2"></a>
-  <a href="runtime/pleamar/pin.json"><img src="https://img.shields.io/badge/Pleamar-0.7.27-1f6feb" alt="Pleamar 0.7.27"></a>
+  <a href="runtime/pleamar/pin.json"><img src="https://img.shields.io/badge/Pleamar-0.8.13-1f6feb" alt="Pleamar 0.8.13"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental"></a>
 </p>
 

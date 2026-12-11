@@ -7,7 +7,7 @@ The flake exports `x86_64-linux` and `aarch64-linux`; `<system>` below is either
 | Output | What it is |
 |---|---|
 | `packages.<system>.tohru` (also `default`) | The shell: scenes under `share/tohru/shell`, the `tohru` CLI and every launch wrapper, all pointed at the patched runtime |
-| `packages.<system>.pleamar-runtime` | The patched Pleamar 0.7.27 runtime on its own |
+| `packages.<system>.pleamar-runtime` | The patched Pleamar 0.8.13 runtime on its own |
 | `packages.<system>.tohru-hyprland` | The Hyprland plugin, built against Hyprland 0.57.2 from the `hyprland-nixpkgs` input |
 | `apps.<system>.default` (also `shell`) | Runs `tohru-run`, the bar |
 | `apps.<system>.tohru` | Runs the `tohru` CLI |
@@ -231,7 +231,7 @@ Its animation leaves (`hyprfocusIn`, `hyprsheetIn`, `hyprrecedeTilt` and the res
 - `nixpkgs` is pinned to `4fe25e12eb9f4c744966dd3de5a05246cf098601`. It builds the `packages` outputs. You can make it follow yours with `inputs.tohru.inputs.nixpkgs.follows = "nixpkgs";`.
 - `hyprland-nixpkgs` is pinned to `2786a2a72088ecf32aea5b3ec52099e6a7cff78f`, the package set with Hyprland 0.57.2. It is only used for `packages.<system>.tohru-hyprland`. Do not make it follow a nixpkgs that has a different Hyprland.
 - The Home Manager module builds `programs.tohru.package` and the plugin from the consumer's `pkgs`, not from the flake's pins. To use the flake's own build instead, set `programs.tohru.package = inputs.tohru.packages.${pkgs.stdenv.hostPlatform.system}.default;`.
-- Pleamar is pinned separately in `runtime/pleamar/pin.json`: version 0.7.27, revision `dc902feb0ee9058b7db7c2bc2c9d59d9f655fd86`, with the archive hash. Both the Nix package and `runtime/pleamar/prepare.sh` read the archive and hash from `pin.json`, and both apply every `.patch` file in `runtime/pleamar/patches/` in name order. Changing the pin means editing `pin.json`, rebasing those patches and updating `runtime/pleamar/Cargo.lock`.
+- Pleamar is pinned separately in `runtime/pleamar/pin.json`: version 0.8.13, revision `e71fcd41112805d5dd50cafaf8fb204b27f453a1`, with the archive hash. Both the Nix package and `runtime/pleamar/prepare.sh` read the archive and hash from `pin.json`, and both apply every `.patch` file in `runtime/pleamar/patches/` in name order. Changing the pin means editing `pin.json`, rebasing those patches and updating `runtime/pleamar/Cargo.lock`.
 
 `nix/tests/aarch64-cross.nix` checks the aarch64 build from an x86_64 host without binfmt: it cross-compiles Pleamar, the desktop helpers, the voice service and the Hyprland plugin, runs their unit tests and the plugin's checks under qemu-user, and runs every scene through the aarch64 Pleamar's `--check`. Tests that start another aarch64 program need binfmt and are left out. Only Tohru's own code builds; everything else comes from the binary cache.
 
