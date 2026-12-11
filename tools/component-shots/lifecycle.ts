@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -142,4 +142,25 @@ export async function withSignals(work: () => Promise<void>): Promise<void> {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
   }
+}
+
+// Clients that daemonize into their own process group (the Settings window) escape the group kills,
+// so a scope's runtime directory names whatever is left of it.
+export async function reapStrays(runtimePrefix: string): Promise<void> {
+  const strays = (): number[] => readdirSync("/proc").flatMap((entry) => {
+    const pid = Number(entry);
+    if (!pid || pid === process.pid) return [];
+    try {
+      const runtime = readFileSync(`/proc/${pid}/environ`, "latin1").split("\0").find((v) => v.startsWith("XDG_RUNTIME_DIR="));
+      return runtime?.slice("XDG_RUNTIME_DIR=".length).startsWith(runtimePrefix) ? [pid] : [];
+    } catch {
+      return [];
+    }
+  });
+  const kill = (pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} };
+  const first = strays();
+  if (!first.length) return;
+  for (const pid of first) kill(pid, "SIGTERM");
+  await delay(1200);
+  for (const pid of strays()) kill(pid, "SIGKILL");
 }

@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { connect, notify, startSessionFakes, startSystemFakes, startTray } from "./fakes.ts";
 import { COMPONENTS, type Component } from "./components.ts";
 
-import { Processes, interruptible, run, signal, sleep, withSignals } from "./lifecycle.ts";
+import { Processes, interruptible, reapStrays, run, signal, sleep, withSignals } from "./lifecycle.ts";
 import { gallery } from "./gallery.ts";
 import { defaultJobs, plan } from "./jobs.ts";
 import { crop, parsePpm, settle, type Frame, type SettleOptions } from "./settle.ts";
@@ -17,6 +17,8 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const WIDTH = 1920;
 const HEIGHT = 1080;
 const BAR = 44;
+
+let warnedFallback = false;
 
 const { values: args } = parseArgs({
   options: {
@@ -194,7 +196,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     const { SWAYSOCK: _, PLEAMAR_GENERIC: __, ...rest } = sway;
     procs.start(`${name}-hyprland`, ["Hyprland", "--config", config], rest);
     const instance = await until(`${name} Hyprland`, async () => {
-      if (!procs.alive(`${name}-hyprland`)) throw new Error(`Hyprland exited at startup: ${this.logTail(`${name}-hyprland`)}`);
+      if (!procs.alive(`${name}-hyprland`)) throw new Error(`Hyprland exited at startup: ${this.logTail(`${name}-hyprland`, /error|failed/i)}`);
       try {
         const rows = JSON.parse((await run(["hyprctl", "instances", "-j"], rest)).stdout) as { instance: string; wl_socket: string }[];
         return rows.find((row) => row.instance && row.wl_socket);
@@ -207,9 +209,34 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     return hypr;
   }
 
-  private logTail(name: string) {
+  // Hyprland is only the default, so a parent compositor it cannot nest in costs Hyprland, not the run.
+  private async mainCompositor() {
     try {
-      return readFileSync(join(this.logs, `${name}.log`), "utf8").trim().split("\n").slice(-4).join(" | ").slice(-600);
+      return await this.compositor(this.procs, this.env, "compositor", this.kind);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (this.kind !== "hyprland" || args.compositor) throw error;
+      if (!warnedFallback) {
+        warnedFallback = true;
+        console.error("component-shots: the nested Hyprland could not start, so the shots use plain sway " +
+          `(pass --compositor hyprland to fail instead): ${error instanceof Error ? error.message : error}`);
+      }
+      this.trace.push("Hyprland failed to start; fell back to sway");
+      await this.procs.stop("compositor-hyprland");
+      await this.procs.stop("compositor");
+      const runDir = this.env.XDG_RUNTIME_DIR!;
+      for (const entry of readdirSync(runDir))
+        if (/^(wayland-\d+(\.lock)?|sway-ipc\..*|hypr)$/.test(entry)) rmSync(join(runDir, entry), { recursive: true, force: true });
+      this.kind = "sway";
+      return await this.compositor(this.procs, this.env, "compositor", "sway");
+    }
+  }
+
+  private logTail(name: string, wanted?: RegExp) {
+    try {
+      const lines = readFileSync(join(this.logs, `${name}.log`), "utf8").trim().split("\n");
+      const matching = wanted ? lines.filter((line) => wanted.test(line)) : [];
+      return (matching.length ? matching : lines).slice(-4).join(" | ").slice(-600);
     } catch {
       return "no log";
     }
@@ -258,7 +285,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
     await interruptible(startSystemFakes(ownBus(this.env.DBUS_SYSTEM_BUS_ADDRESS!)));
     await interruptible(startSessionFakes(ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!), join(this.home, "cover.png")));
     this.bus = ownBus(this.env.DBUS_SESSION_BUS_ADDRESS!);
-    this.env = await this.compositor(this.procs, this.env, "compositor", this.kind);
+    this.env = await this.mainCompositor();
     await must([join(this.pkg, "bin/tohru-assistant"), "import", join(this.scratch, "chats.json"), "--replace", "--yes"], this.env);
     await this.workspaceWindows();
     this.procs.start("notifications", [join(this.pkg, "bin/tohru-notifications-run")], this.env);
@@ -380,6 +407,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
       return await body(env, procs, root, background);
     } finally {
       await procs.stop();
+      await reapStrays(root + "/");
       await rm(root, { recursive: true, force: true });
     }
   }
@@ -410,6 +438,7 @@ ${look}hl.on("hyprland.start", function() hl.exec_cmd("hyprctl output create hea
 
   async stop() {
     await this.procs.stop();
+    await reapStrays(this.scratch + "/");
     for (const close of this.closers) try { close(); } catch {}
     rmSync(this.env.TOHRU_SCREENS_DIR ?? join(this.scratch, "screens"), { recursive: true, force: true });
     if (args.keep) console.log("kept scratch " + this.scratch);

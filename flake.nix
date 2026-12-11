@@ -20,6 +20,12 @@
           inherit tohru;
           pleamar-runtime = tohru.runtime;
           component-shots-tools = pkgs.callPackage ./nix/component-shots.nix { };
+          # The desktop's Hyprland, with Aquamarine binding no newer protocol than the parent compositor offers, so it nests in any sway.
+          component-shots-hyprland = (import hyprland-nixpkgs { inherit system; }).hyprland.override (old: {
+            aquamarine = old.aquamarine.overrideAttrs (aquamarine: {
+              patches = (aquamarine.patches or [ ]) ++ [ ./nix/component-shots-aquamarine.patch ];
+            });
+          });
           tohru-voice-native = pkgs.callPackage ./nix/voice-native.nix { };
           tohru-youtube-extension = pkgs.callPackage ./nix/youtube-extension.nix { };
           tohru-youtube-native = pkgs.callPackage ./nix/youtube-native.nix { desktop = tohru.desktop; };
