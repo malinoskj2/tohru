@@ -1,8 +1,9 @@
-{ lib, stdenvNoCC, rustPlatform, fetchurl, pkg-config, makeWrapper, callPackage
+{ lib, stdenvNoCC, runCommand, writeText, fetchurl, pkg-config, makeWrapper, callPackage
 , fontconfig, wayland, jq, socat, ffmpeg-headless, findutils, gnugrep, curl, libxkbcommon, linux-pam, libffi, vulkan-loader, libglvnd, python3, dbus
 , libnotify, grim, util-linux, systemd, procps, coreutils, wayland-utils, swayidle, mpvpaper, wl-clipboard, xdg-terminal-exec
   # Without the voice service nothing for speech is installed; the setting then has nothing to start.
-, withVoice ? true }:
+, withVoice ? true
+, craneLib ? callPackage ./crane.nix { } }:
 let
   pin = builtins.fromJSON (builtins.readFile ../runtime/pleamar/pin.json);
   # Keep documentation/flake/test changes from rebuilding the full runtime.
@@ -16,13 +17,50 @@ let
     root = ../.;
     fileset = lib.fileset.unions [ ../bin ../shell ../share ../docs ../LICENSE ];
   };
-  runtimeUnwrapped = rustPlatform.buildRustPackage {
+  pleamarArchive = fetchurl { url = pin.archive; hash = pin.hash; };
+  pleamarPatches = map (name: ../runtime/pleamar/patches + "/${name}")
+    (builtins.filter (lib.hasSuffix ".patch") (builtins.attrNames (builtins.readDir ../runtime/pleamar/patches)));
+  # The patches' Cargo.toml sections, read during evaluation, so a patch that changes only code keeps the dependency build.
+  manifestSections = text: (builtins.foldl' (acc: line:
+    let keep = if lib.hasPrefix "--- " line then lib.hasPrefix "--- a/Cargo.toml" line
+      else if lib.hasPrefix "diff " line then false else acc.keep;
+    in { inherit keep; lines = acc.lines ++ lib.optional keep line; })
+    { keep = false; lines = [ ]; } (lib.splitString "\n" text)).lines;
+  manifestPatch = writeText "pleamar-manifest.patch" (lib.concatMapStrings (line: line + "\n")
+    (lib.concatMap (patch: manifestSections (builtins.readFile patch))
+      (builtins.filter (patch: lib.hasInfix "--- a/Cargo.toml" (builtins.readFile patch)) pleamarPatches)));
+  # Patched manifests, lock file and an empty stand-in for every upstream Rust file, so each declared
+  # target exists: what crane's dependency build needs, and nothing else.
+  pleamarDependencySource = runCommand "pleamar-tohru-dependency-source" { } ''
+    mkdir upstream
+    tar -xzf ${pleamarArchive} --strip-components=1 -C upstream
+    cd upstream
+    patch -p1 --no-backup-if-mismatch < ${manifestPatch}
+    mkdir -p $out/foundation/src
+    cp Cargo.toml $out/
+    find . -name '*.rs' -printf '%P\n' | while read -r file; do
+      mkdir -p "$out/$(dirname "$file")"
+      echo 'fn main() {}' > "$out/$file"
+    done
+    : > $out/src/lib.rs
+    cp ${../runtime/pleamar/Cargo.lock} $out/Cargo.lock
+    cp ${../runtime/Cargo.toml} $out/foundation/Cargo.toml
+    touch $out/foundation/src/lib.rs
+  '';
+  pleamarCommon = {
     pname = "pleamar-tohru";
     version = pin.version;
-    src = fetchurl { url = pin.archive; hash = pin.hash; };
-    cargoLock.lockFile = ../runtime/pleamar/Cargo.lock;
-    patches = map (name: ../runtime/pleamar/patches + "/${name}")
-      (builtins.filter (lib.hasSuffix ".patch") (builtins.attrNames (builtins.readDir ../runtime/pleamar/patches)));
+    cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../runtime/pleamar/Cargo.lock; };
+    nativeBuildInputs = [ pkg-config ];
+    # Shared with the dependency build: dbus's pkg-config path is part of the dependencies' fingerprints.
+    nativeCheckInputs = [ python3 dbus ];
+    buildInputs = [ fontconfig wayland libxkbcommon linux-pam libffi ];
+  };
+  pleamarArtifacts = craneLib.buildDepsOnly (pleamarCommon // { dummySrc = pleamarDependencySource; });
+  runtimeUnwrapped = craneLib.buildPackage (pleamarCommon // {
+    cargoArtifacts = pleamarArtifacts;
+    src = pleamarArchive;
+    patches = pleamarPatches;
     postPatch = ''
       mkdir foundation
       cp ${foundationSource}/runtime/Cargo.toml ${foundationSource}/runtime/Cargo.lock foundation/
@@ -36,12 +74,10 @@ let
       cp ${foundationSource}/runtime/pleamar/tests/role-install.rs tests/runtime/
       cp ${../runtime/pleamar/Cargo.lock} Cargo.lock
     '';
-    nativeBuildInputs = [ pkg-config makeWrapper ];
-    nativeCheckInputs = [ python3 dbus ];
-    buildInputs = [ fontconfig wayland libxkbcommon linux-pam libffi ];
+    nativeBuildInputs = pleamarCommon.nativeBuildInputs ++ [ makeWrapper ];
     # Owned native boundaries only; includes the isolated role-install regression.
     # Upstream's broader tests can require desktop services and remain separate.
-    cargoTestFlags = [ "--lib" "tohru_" ];
+    cargoTestExtraArgs = "--lib tohru_";
     postInstall = ''
       mkdir -p $out/share/licenses/pleamar-tohru
       cp LICENSE THIRD-PARTY.md $out/share/licenses/pleamar-tohru/
@@ -50,8 +86,9 @@ let
     postFixup = ''
       wrapProgram $out/bin/pleamar --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ vulkan-loader libglvnd wayland ]}
     '';
+    passthru = { cargoArtifacts = pleamarArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = "--lib tohru_"; };
     meta = { license = [ lib.licenses.bsd3 lib.licenses.mit ]; platforms = lib.platforms.linux; };
-  };
+  });
   runtime = callPackage ./runtime-wrapper.nix { runtime = runtimeUnwrapped; };
   nativeVoice = callPackage ./voice-native.nix { };
   desktop = callPackage ./desktop.nix { };

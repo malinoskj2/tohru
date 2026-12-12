@@ -1,7 +1,26 @@
-{ lib, rustPlatform, bash, dbus }:
-rustPlatform.buildRustPackage {
-  pname = "tohru-desktop";
-  version = "0.1.0";
+{ lib, callPackage, bash, dbus, craneLib ? callPackage ./crane.nix { } }:
+let
+  common = {
+    pname = "tohru-desktop";
+    version = "0.1.0";
+    # Build in the crate's directory; its siblings stay reachable as ../ for tests and installation.
+    postUnpack = ''
+      cd $sourceRoot/desktop
+      sourceRoot=.
+    '';
+    cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../desktop/Cargo.lock; };
+    nativeCheckInputs = [ bash dbus ];
+  };
+  cargoArtifacts = craneLib.buildDepsOnly (common // {
+    # crane's dummy source keeps only a top-level Cargo.lock.
+    dummySrc = craneLib.mkDummySrc {
+      src = lib.fileset.toSource { root = ../.; fileset = ../desktop/Cargo.toml; };
+      extraDummyScript = "cp ${../desktop/Cargo.lock} $out/desktop/Cargo.lock";
+    };
+  });
+in
+craneLib.buildPackage (common // {
+  inherit cargoArtifacts;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -11,15 +30,12 @@ rustPlatform.buildRustPackage {
     ];
   };
   postPatch = ''
-    patchShebangs --build bin/tohru-lock bin/tohru-native
+    patchShebangs --build ../bin/tohru-lock ../bin/tohru-native
   '';
-  cargoRoot = "desktop";
-  buildAndTestSubdir = "desktop";
-  cargoLock.lockFile = ../desktop/Cargo.lock;
-  nativeCheckInputs = [ bash dbus ];
+  passthru = { inherit cargoArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = ""; };
   meta = {
     description = "Tohru's desktop helpers, assistant and Discord broker";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
   };
-}
+})

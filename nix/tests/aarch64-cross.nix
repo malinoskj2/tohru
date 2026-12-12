@@ -17,11 +17,10 @@ let
   emulated = { extra ? [ ], flags ? null, skip ? [ ] }: drv: drv.overrideAttrs (old: {
     pname = old.pname + "-qemu-tests";
     nativeBuildInputs = old.nativeBuildInputs ++ extra;
-    cargoTestFlags = if flags == null then old.cargoTestFlags or [ ] else flags;
-    checkFlags = map (name: "--skip=${name}") skip;
     postBuild = (old.postBuild or "") + ''
       export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER=${qemu}
-      cargoCheckHook
+      cargoWithProfile test ${old.passthru.cargoExtraArgs} ${if flags == null then old.passthru.cargoTestExtraArgs else lib.concatStringsSep " " flags} \
+        -- ${lib.concatMapStringsSep " " (name: "--skip=${name}") skip}
     '';
   });
 

@@ -6,7 +6,10 @@
   # Keep the optional plugin on E's reviewed Hyprland 0.57.2 package set.
   inputs.hyprland-nixpkgs.url = "github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
 
-  outputs = { self, nixpkgs, hyprland-nixpkgs }:
+  # nix/crane.nix loads this revision from flake.lock, so the modules build without the flake too.
+  inputs.crane.url = "github:ipetkov/crane/v0.24.0";
+
+  outputs = { self, nixpkgs, hyprland-nixpkgs, crane }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       eachSystem = nixpkgs.lib.genAttrs systems;

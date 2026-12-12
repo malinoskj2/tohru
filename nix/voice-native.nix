@@ -1,12 +1,13 @@
 {
   lib,
   stdenv,
-  rustPlatform,
+  callPackage,
   fetchurl,
   makeWrapper,
   onnxruntime,
   pulseaudio,
   espeak-ng,
+  craneLib ? callPackage ./crane.nix { },
 }:
 let
   # Upstream's prebuilt static libraries, per platform. Each archive has the same lib/ layout.
@@ -42,10 +43,27 @@ let
       platforms = builtins.attrNames sherpaArchives;
     };
   };
+  common = {
+    pname = "tohru-voice-native";
+    version = "0.1.0";
+    # Build in the crate's directory; its siblings stay reachable as ../ for tests and installation.
+    postUnpack = ''
+      cd $sourceRoot/voice
+      sourceRoot=.
+    '';
+    cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../voice/Cargo.lock; };
+    SHERPA_ONNX_LIB_DIR = "${sherpaLibraries}/lib";
+  };
+  cargoArtifacts = craneLib.buildDepsOnly (common // {
+    # crane's dummy source keeps only a top-level Cargo.lock.
+    dummySrc = craneLib.mkDummySrc {
+      src = lib.fileset.toSource { root = ../.; fileset = ../voice/Cargo.toml; };
+      extraDummyScript = "cp ${../voice/Cargo.lock} $out/voice/Cargo.lock";
+    };
+  });
 in
-rustPlatform.buildRustPackage {
-  pname = "tohru-voice-native";
-  version = "0.1.0";
+craneLib.buildPackage (common // {
+  inherit cargoArtifacts;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -59,17 +77,13 @@ rustPlatform.buildRustPackage {
       ../LICENSE
     ];
   };
-  cargoRoot = "voice";
-  buildAndTestSubdir = "voice";
-  cargoLock.lockFile = ../voice/Cargo.lock;
-  SHERPA_ONNX_LIB_DIR = "${sherpaLibraries}/lib";
   nativeBuildInputs = [ makeWrapper ];
   postInstall = ''
     mkdir -p $out/share/tohru/voice
-    cp shell/assistant/voice/{tohru-tide.bin,wake-keywords.txt,README.md} $out/share/tohru/voice/
-    install -Dm644 bin/tohru-voice-qwen3-worker $out/libexec/tohru-voice-qwen3-worker
+    cp ../shell/assistant/voice/{tohru-tide.bin,wake-keywords.txt,README.md} $out/share/tohru/voice/
+    install -Dm644 ../bin/tohru-voice-qwen3-worker $out/libexec/tohru-voice-qwen3-worker
     mkdir -p $out/share/licenses/tohru-voice-native
-    cp LICENSE voice/THIRD-PARTY.md voice/licenses/* $out/share/licenses/tohru-voice-native/
+    cp ../LICENSE THIRD-PARTY.md licenses/* $out/share/licenses/tohru-voice-native/
     wrapProgram $out/bin/tohru-voice-native \
       --set ORT_DYLIB_PATH ${onnxruntime}/lib/libonnxruntime.so \
       --prefix PATH : ${
@@ -80,6 +94,7 @@ rustPlatform.buildRustPackage {
       } \
       --add-flags "--assets $out/share/tohru/voice --high-worker $out/libexec/tohru-voice-qwen3-worker"
   '';
+  passthru = { inherit cargoArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = ""; };
   meta = {
     description = "Tohru voice service: wake, turn taking, recognition and speech";
     license = [
@@ -89,4 +104,4 @@ rustPlatform.buildRustPackage {
     platforms = builtins.attrNames sherpaArchives;
     mainProgram = "tohru-voice-native";
   };
-}
+})
