@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, runCommand, writeText, fetchurl, pkg-config, makeWrapper, callPackage
+{ lib, stdenvNoCC, runCommand, writeText, fetchurl, remarshal, pkg-config, makeWrapper, callPackage
 , fontconfig, wayland, jq, socat, ffmpeg-headless, findutils, gnugrep, curl, libxkbcommon, linux-pam, libffi, vulkan-loader, libglvnd, python3, dbus
 , libnotify, grim, util-linux, systemd, procps, coreutils, wayland-utils, swayidle, mpvpaper, wl-clipboard, xdg-terminal-exec
   # Without the voice service nothing for speech is installed; the setting then has nothing to start.
@@ -29,20 +29,38 @@ let
   manifestPatch = writeText "pleamar-manifest.patch" (lib.concatMapStrings (line: line + "\n")
     (lib.concatMap (patch: manifestSections (builtins.readFile patch))
       (builtins.filter (patch: lib.hasInfix "--- a/Cargo.toml" (builtins.readFile patch)) pleamarPatches)));
-  # Patched manifests, lock file and the crate roots, from which crane stubs every declared target.
-  pleamarManifests = runCommand "pleamar-tohru-dependency-source" { } ''
+  # Patched manifests, lock file and an empty stand-in for every upstream Rust file and every target
+  # the patched manifests declare: what crane's dependency build needs, and nothing else.
+  pleamarDependencySource = runCommand "pleamar-tohru-dependency-source" { nativeBuildInputs = [ remarshal jq ]; } ''
     mkdir upstream
     tar -xzf ${pleamarArchive} --strip-components=1 -C upstream
     cd upstream
     patch -p1 --no-backup-if-mismatch < ${manifestPatch}
-    mkdir -p $out/src $out/foundation/src
+    mkdir -p $out/foundation/src
     cp Cargo.toml $out/
-    for root in src/lib.rs src/main.rs; do
-      if test -e $root; then touch $out/$root; fi
+    find . -name '*.rs' -printf '%P\n' | while read -r file; do
+      mkdir -p "$out/$(dirname "$file")"
+      echo 'fn main() {}' > "$out/$file"
     done
+    : > $out/src/lib.rs
     cp ${../runtime/pleamar/Cargo.lock} $out/Cargo.lock
     cp ${../runtime/Cargo.toml} $out/foundation/Cargo.toml
     touch $out/foundation/src/lib.rs
+    for crate in $out $out/foundation; do
+      toml2json "$crate/Cargo.toml" | jq -r '
+        .package.name as $package
+        | ((.lib // {}) | .path // "src/lib.rs"),
+          (.bin // [] | .[] | .path // (if .name == $package then "src/main.rs" else "src/bin/\(.name).rs" end)),
+          (.test // [] | .[] | .path // "tests/\(.name).rs"),
+          (.bench // [] | .[] | .path // "benches/\(.name).rs"),
+          (.example // [] | .[] | .path // "examples/\(.name).rs")' |
+        while read -r target; do
+          if test ! -e "$crate/$target"; then
+            mkdir -p "$(dirname "$crate/$target")"
+            echo 'fn main() {}' > "$crate/$target"
+          fi
+        done
+    done
   '';
   pleamarCommon = {
     pname = "pleamar-tohru";
@@ -53,7 +71,7 @@ let
     nativeCheckInputs = [ python3 dbus ];
     buildInputs = [ fontconfig wayland libxkbcommon linux-pam libffi ];
   };
-  pleamarArtifacts = craneLib.buildDepsOnly (pleamarCommon // { dummySrc = craneLib.mkDummySrc { src = pleamarManifests; }; });
+  pleamarArtifacts = craneLib.buildDepsOnly (pleamarCommon // { dummySrc = pleamarDependencySource; });
   cargoExtraArgs = "--locked";
   # Owned native boundaries only; includes the isolated role-install regression.
   # Upstream's broader tests can require desktop services and remain separate.
