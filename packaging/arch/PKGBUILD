@@ -1,0 +1,53 @@
+# Maintainer: Tohru project <https://github.com/malinoskj2/tohru/issues>
+pkgname=tohru
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Glassy Wayland desktop shell: bar, popups, launcher, notifications, lock screen and polkit agent'
+arch=('x86_64' 'aarch64')
+url='https://github.com/malinoskj2/tohru'
+license=('MIT' 'BSD-3-Clause')
+depends=('bash' 'coreutils' 'util-linux' 'systemd' 'pam' 'gcc-libs' 'glibc' 'libxkbcommon'
+         'wayland' 'wayland-utils' 'libglvnd' 'vulkan-icd-loader')
+makedepends=('cargo' 'git' 'pkgconf' 'fontconfig' 'libffi')
+optdepends=('hyprland: the tested compositor'
+            'sway: another wlr-layer-shell compositor'
+            'vulkan-driver: GPU rendering (mesa, nvidia-utils, ...)'
+            'pipewire-pulse: the sound popup and OSD'
+            'networkmanager: the network popup'
+            'bluez: the Bluetooth popup'
+            'swayidle: idle locking when Tohru owns idle'
+            'wl-clipboard: copying from popups'
+            'libnotify: assistant notifications'
+            'xdg-terminal-exec: terminal launcher entries'
+            'noto-fonts: the default UI font'
+            'ttf-dejavu: the default monospace font'
+            'grim: screenshots of outputs'
+            'python: optional standalone helpers')
+options=('!lto')
+_pleamar_rev=dc902feb0ee9058b7db7c2bc2c9d59d9f655fd86
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "pleamar-$_pleamar_rev.tar.gz::https://github.com/k4ditano/pleamar/archive/$_pleamar_rev.tar.gz")
+sha256sums=('SKIP'
+            '3b9e9320c4240ff0af7b43d5bba6bc8625f5f8d110c75eefd0d9904cbf1bafbf')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  rm -rf .tmp/pleamar-runtime
+  TOHRU_PLEAMAR_ARCHIVE="$srcdir/pleamar-$_pleamar_rev.tar.gz" ./runtime/pleamar/prepare.sh
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --manifest-path .tmp/pleamar-runtime/Cargo.toml --target "$(rustc -vV | sed -n 's/host: //p')"
+  cargo fetch --locked --manifest-path desktop/Cargo.toml --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true
+  ./build.sh
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  ./build.sh install --destdir "$pkgdir" --prefix /usr --version "$pkgver"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 .tmp/pleamar-runtime/LICENSE "$pkgdir/usr/share/licenses/$pkgname/PLEAMAR-LICENSE"
+}

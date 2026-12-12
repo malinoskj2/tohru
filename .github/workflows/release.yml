@@ -14,9 +14,17 @@ jobs:
     with:
       cache: false
 
+  distributions:
+    uses: ./.github/workflows/distro.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ github.ref_name }}
+      keep-artifacts: true
+
   publish:
     name: Attest and publish
-    needs: build
+    needs: [build, distributions]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -29,14 +37,33 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tohru-{deb-*,arch,portable-*}
+          merge-multiple: true
+          path: dist
+
+      - name: Pin the AUR-ready PKGBUILD to this tag's source archive
+        env:
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          sum=$(curl --fail --location --silent --show-error \
+            "https://github.com/$REPOSITORY/archive/refs/tags/$TAG.tar.gz" | sha256sum | cut -d' ' -f1)
+          version=${TAG#v}
+          sed -i -e "s/^pkgver=.*/pkgver=${version//-/_}/" -e "0,/'SKIP'/s//'$sum'/" dist/PKGBUILD
+          rm -f dist/binfmt-vm-console.log
+
       - name: Write checksums
         working-directory: dist
-        run: sha256sum tohru-*-linux.tar.gz > SHA256SUMS
+        run: sha256sum tohru-* Tohru-* PKGBUILD > SHA256SUMS
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/tohru-*-linux.tar.gz
+            dist/tohru-*
+            dist/Tohru-*
+            dist/PKGBUILD
             dist/SHA256SUMS
 
       - name: Create the release
@@ -46,4 +73,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --verify-tag --title "Tohru $TAG" --generate-notes \
-            dist/tohru-*-linux.tar.gz dist/SHA256SUMS
+            dist/tohru-* dist/Tohru-* dist/PKGBUILD dist/SHA256SUMS

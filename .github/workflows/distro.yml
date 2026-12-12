@@ -1,0 +1,279 @@
+name: Distributions
+
+# Builds every install route (Debian/Ubuntu .deb, Arch package, AppImage, BPF binfmt
+# tarball) and runs each in a headless Wayland session, recording a video.
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to stamp into the packages (no leading v)
+        type: string
+        default: ""
+      keep-artifacts:
+        description: Upload session recordings even when every check passes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distro-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_TOOLCHAIN: "1.90.0"
+  VERSION: ${{ inputs.version || '0.1.0' }}
+  KEEP: ${{ inputs.keep-artifacts && 'true' || 'false' }}
+
+jobs:
+  deb:
+    name: Build .deb (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            slug: debian-13
+          - image: ubuntu:26.04
+            slug: ubuntu-26.04
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for checkout
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: packaging/debian/deps.sh
+
+      - name: Build the package
+        run: |
+          . "$HOME/.cargo/env"
+          packaging/debian/build.sh dist "$VERSION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tohru-deb-${{ matrix.slug }}
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  arch:
+    name: Build Arch package
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed base-devel git rust fontconfig libffi wayland libxkbcommon pam
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build with makepkg from this checkout
+        run: |
+          useradd --create-home builder
+          git config --global --add safe.directory "$PWD"
+          build=/home/builder/build
+          mkdir -p "$build"
+          sed "s/^pkgver=.*/pkgver=${VERSION//-/_}/" packaging/arch/PKGBUILD > "$build/PKGBUILD"
+          pkgver=$(sed -n 's/^pkgver=//p' "$build/PKGBUILD")
+          # makepkg uses a source file that is already present instead of downloading the tag.
+          git archive --format=tar.gz --prefix="tohru-$pkgver/" HEAD > "$build/tohru-$pkgver.tar.gz"
+          chown -R builder "$build"
+          su builder -c "cd $build && makepkg --noconfirm --nodeps"
+          mkdir dist
+          cp "$build"/*.pkg.tar.zst dist/
+          cp packaging/arch/PKGBUILD dist/PKGBUILD
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tohru-arch
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  nix:
+    name: AppImage and binfmt tarball (Nix, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-portable-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', '**/*.nix', 'nix/binfmt/*') }}
+          restore-prefixes-first-match: nix-portable-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the AppImage
+        run: nix build --print-build-logs .#tohru-appimage --out-link appimage
+
+      - name: Build the binfmt tarball
+        run: nix build --print-build-logs .#tohru-binfmt-tarball --out-link origin
+
+      - name: Run the binfmt handler in a Linux 7.3 VM
+        if: matrix.arch == 'x86_64'
+        run: |
+          nix build --print-build-logs .#tohru-binfmt-vm-test --out-link vm-test
+          grep -E '^(PASS|FAIL)' vm-test/console.log
+
+      - name: Collect
+        run: |
+          mkdir dist
+          cp -L appimage "dist/Tohru-${{ matrix.arch }}.AppImage"
+          cp -L origin "dist/tohru-${{ matrix.arch }}-linux-origin.tar.gz"
+          chmod 755 dist/*.AppImage
+          if [[ -e vm-test ]]; then cp vm-test/console.log dist/binfmt-vm-console.log; fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tohru-portable-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  session:
+    name: Session test (${{ matrix.name }})
+    needs: [deb, arch, nix]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian-13 .deb
+            image: debian:13
+            artifact: tohru-deb-debian-13
+            install: apt-get update && apt-get install -y ./artifact/*.deb
+          - name: ubuntu-26.04 .deb
+            image: ubuntu:26.04
+            artifact: tohru-deb-ubuntu-26.04
+            install: apt-get update && apt-get install -y ./artifact/*.deb
+          - name: arch package
+            image: archlinux:latest
+            artifact: tohru-arch
+            install: pacman -Syu --noconfirm && pacman -U --noconfirm ./artifact/*.pkg.tar.zst
+          - name: ubuntu-26.04 AppImage
+            image: ubuntu:26.04
+            artifact: tohru-portable-x86_64
+            install: "true"
+            args: --appimage artifact/Tohru-x86_64.AppImage
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install git for checkout
+        run: |
+          if command -v apt-get >/dev/null; then apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+          else pacman -Sy --noconfirm --needed git; fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: artifact
+
+      - name: Install the package
+        env:
+          INSTALL: ${{ matrix.install }}
+        run: bash -c "$INSTALL"
+
+      - name: Install the session test's tools
+        run: tests/distro/deps.sh
+
+      - name: AppImage smoke test without a display
+        if: contains(matrix.args, '--appimage')
+        run: |
+          chmod 755 artifact/*.AppImage
+          tests/distro/appimage-smoke.sh artifact/Tohru-x86_64.AppImage
+
+      - name: Run Tohru in headless Sway and drive every widget
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          # shellcheck disable=SC2086
+          tests/distro/session.sh session $ARGS
+
+      - name: Name the recording
+        if: always()
+        id: label
+        env:
+          NAME: ${{ matrix.name }}
+        run: printf 'slug=%s\n' "$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9.-' '-')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || env.KEEP == 'true'
+        with:
+          name: session-${{ steps.label.outputs.slug }}
+          path: session/
+          retention-days: 14
+
+  binfmt:
+    name: BPF binfmt route on the runner kernel
+    needs: nix
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tohru-portable-x86_64
+          path: artifact
+
+      - name: Unpack and install the handler where the kernel allows
+        id: route
+        run: |
+          tar -xzf artifact/tohru-x86_64-linux-origin.tar.gz
+          kernel=$(uname -r)
+          major=${kernel%%.*}
+          minor=${kernel#*.}
+          minor=${minor%%[!0-9]*}
+          if (( major > 7 || (major == 7 && minor >= 3) )); then
+            sudo tohru/binfmt/install.sh --no-boot
+            echo "route=binfmt" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=binfmt route skipped::Runner kernel $kernel is older than 7.3, so the tohru_origin handler cannot load here. The Nix job ran it in a Linux 7.3 VM; this job tests the relocate fallback instead."
+            tohru/relocate
+            echo "route=relocate" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install the session test's tools
+        run: sudo tests/distro/deps.sh
+
+      - name: Run Tohru in headless Sway and drive every widget
+        run: tests/distro/session.sh session --tree tohru
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() || env.KEEP == 'true'
+        with:
+          name: session-${{ steps.route.outputs.route }}-tarball
+          path: session/
+          retention-days: 14
