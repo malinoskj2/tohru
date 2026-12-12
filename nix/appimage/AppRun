@@ -14,7 +14,7 @@ if [ -n "$bundled" ] && [ -n "$host" ] &&
 fi
 command=${ARGV0##*/}
 case $command in
-    tohru-*) exec "$bin/$command" "$@" ;;
+    tohru-*) [ ! -x "$bin/$command" ] || exec "$bin/$command" "$@" ;;
 esac
 case ${1:-} in
     '') exec "$bin/tohru-run" ;;

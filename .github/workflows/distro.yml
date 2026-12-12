@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      version:
-        description: Version to stamp into the packages (no leading v)
-        type: string
-        default: ""
+      cache:
+        description: Restore and save the Nix store cache
+        type: boolean
+        default: true
       keep-artifacts:
         description: Upload session recordings even when every check passes
         type: boolean
@@ -25,7 +25,6 @@ concurrency:
 
 env:
   RUST_TOOLCHAIN: "1.90.0"
-  VERSION: ${{ inputs.version || '0.1.0' }}
   KEEP: ${{ inputs.keep-artifacts && 'true' || 'false' }}
 
 jobs:
@@ -35,9 +34,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: debian:13
+          - image: debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
             slug: debian-13
-          - image: ubuntu:26.04
+          - image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             slug: ubuntu-26.04
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
@@ -58,7 +57,7 @@ jobs:
       - name: Build the package
         run: |
           . "$HOME/.cargo/env"
-          packaging/debian/build.sh dist "$VERSION"
+          packaging/debian/build.sh dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -70,13 +69,13 @@ jobs:
   arch:
     name: Build Arch package
     runs-on: ubuntu-24.04
-    container: archlinux:latest
+    container: archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
     defaults:
       run:
         shell: bash
     steps:
       - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rust fontconfig libffi wayland libxkbcommon pam
+        run: pacman -Syu --noconfirm --needed base-devel git rust fontconfig libffi wayland libxkbcommon pam namcap
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,15 +87,19 @@ jobs:
           git config --global --add safe.directory "$PWD"
           build=/home/builder/build
           mkdir -p "$build"
-          sed "s/^pkgver=.*/pkgver=${VERSION//-/_}/" packaging/arch/PKGBUILD > "$build/PKGBUILD"
-          pkgver=$(sed -n 's/^pkgver=//p' "$build/PKGBUILD")
+          revision=$(sed -n 's/.*"revision": "\([0-9a-f]*\)".*/\1/p' runtime/pleamar/pin.json)
+          grep -qx "_pleamar_rev=$revision" packaging/arch/PKGBUILD ||
+            { echo "::error::packaging/arch/PKGBUILD does not use the pinned Pleamar $revision"; exit 1; }
+          version=$(cat VERSION)
+          sed "s/^_version=.*/_version=$version/" packaging/arch/PKGBUILD > "$build/PKGBUILD"
           # makepkg uses a source file that is already present instead of downloading the tag.
-          git archive --format=tar.gz --prefix="tohru-$pkgver/" HEAD > "$build/tohru-$pkgver.tar.gz"
+          git archive --format=tar.gz --prefix="tohru-$version/" HEAD > "$build/tohru-$version.tar.gz"
           chown -R builder "$build"
           su builder -c "cd $build && makepkg --noconfirm --nodeps"
+          namcap "$build"/PKGBUILD "$build"/*.pkg.tar.zst | tee namcap.txt
           mkdir dist
           cp "$build"/*.pkg.tar.zst dist/
-          cp packaging/arch/PKGBUILD dist/PKGBUILD
+          cp "$build/PKGBUILD" dist/PKGBUILD
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -121,9 +124,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Let the runner user open /dev/kvm
+        if: matrix.arch == 'x86_64'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -w /dev/kvm
+
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
 
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        if: inputs.cache != false
         with:
           primary-key: nix-portable-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', '**/*.nix', 'nix/binfmt/*') }}
           restore-prefixes-first-match: nix-portable-${{ runner.os }}-${{ runner.arch }}-
@@ -134,11 +148,9 @@ jobs:
       - name: Build the binfmt tarball
         run: nix build --print-build-logs .#tohru-binfmt-tarball --out-link origin
 
-      - name: Run the binfmt handler in a Linux 7.3 VM
+      - name: Run the binfmt handler in a Linux 7.3 NixOS VM (flush, reboot, reload)
         if: matrix.arch == 'x86_64'
-        run: |
-          nix build --print-build-logs .#tohru-binfmt-vm-test --out-link vm-test
-          grep -E '^(PASS|FAIL)' vm-test/console.log
+        run: nix build --print-build-logs .#tohru-binfmt-vm-test --no-link
 
       - name: Collect
         run: |
@@ -146,7 +158,6 @@ jobs:
           cp -L appimage "dist/Tohru-${{ matrix.arch }}.AppImage"
           cp -L origin "dist/tohru-${{ matrix.arch }}-linux-origin.tar.gz"
           chmod 755 dist/*.AppImage
-          if [[ -e vm-test ]]; then cp vm-test/console.log dist/binfmt-vm-console.log; fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,7 +168,7 @@ jobs:
 
   hyprland:
     name: Session test (Hyprland 0.57.2 with the plugin, NixOS VM)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,6 +186,7 @@ jobs:
           extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
 
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        if: inputs.cache != false
         with:
           primary-key: nix-hyprland-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', '**/*.nix', 'hyprland/**', 'tests/distro/**') }}
           restore-prefixes-first-match: nix-hyprland-${{ runner.os }}-${{ runner.arch }}-
@@ -204,19 +216,19 @@ jobs:
       matrix:
         include:
           - name: debian-13 .deb
-            image: debian:13
+            image: debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
             artifact: tohru-deb-debian-13
             install: apt-get update && apt-get install -y ./artifact/*.deb
           - name: ubuntu-26.04 .deb
-            image: ubuntu:26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             artifact: tohru-deb-ubuntu-26.04
             install: apt-get update && apt-get install -y ./artifact/*.deb
           - name: arch package
-            image: archlinux:latest
+            image: archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
             artifact: tohru-arch
             install: pacman -Syu --noconfirm && pacman -U --noconfirm ./artifact/*.pkg.tar.zst
           - name: ubuntu-26.04 AppImage
-            image: ubuntu:26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             artifact: tohru-portable-x86_64
             install: "true"
             args: --appimage artifact/Tohru-x86_64.AppImage

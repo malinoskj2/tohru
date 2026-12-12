@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Usage: packaging/debian/build.sh OUT_DIR [VERSION]
+# Usage: packaging/debian/build.sh OUT_DIR
 # Run from the repository root in a Debian or Ubuntu system (a container is fine) after
 # packaging/debian/deps.sh. Builds with ./build.sh against the distribution's libraries
 # and writes OUT_DIR/tohru_VERSION-1~DISTRO_ARCH.deb.
 set -euo pipefail
 out=$(mkdir -p -- "$1" && cd -- "$1" && pwd)
-version=${2:-0.1.0}
-version=${version#v}
+version=$(cat "$(dirname -- "$0")/../../VERSION")
+# A prerelease (0.2.0-rc1) sorts before its release as 0.2.0~rc1.
+version=${version//-/\~}
 [[ $version =~ ^[0-9][A-Za-z0-9.+~]*$ ]] || { printf 'Not a Debian version: %s\n' "$version" >&2; exit 2; }
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -21,7 +22,7 @@ full=$version-1~$suffix
 ./build.sh
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-./build.sh install --destdir "$stage/root" --prefix /usr --version "$version"
+./build.sh install --destdir "$stage/root" --prefix /usr
 mkdir -p "$stage/root/usr/share/doc/tohru"
 cp LICENSE "$stage/root/usr/share/doc/tohru/copyright"
 

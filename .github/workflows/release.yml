@@ -7,7 +7,32 @@ on:
 permissions: {}
 
 jobs:
+  version:
+    name: Check the tag against VERSION
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          file=$(cat VERSION)
+          if [[ $version != "$file" ]]; then
+            echo "::error::Tag $TAG does not match VERSION ($file)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     uses: ./.github/workflows/runtime.yml
     permissions:
       contents: read
@@ -15,16 +40,17 @@ jobs:
       cache: false
 
   distributions:
+    needs: version
     uses: ./.github/workflows/distro.yml
     permissions:
       contents: read
     with:
-      version: ${{ github.ref_name }}
+      cache: false
       keep-artifacts: true
 
   publish:
     name: Attest and publish
-    needs: [build, distributions]
+    needs: [version, build, distributions]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -43,6 +69,28 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Check that every artifact is here
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          deb=${VERSION//-/\~}
+          expected=(
+            "tohru_$deb-1~deb13_amd64.deb"
+            "tohru_$deb-1~ubuntu26.04_amd64.deb"
+            "tohru-${VERSION//-/_}-1-x86_64.pkg.tar.zst"
+            PKGBUILD
+          )
+          for arch in x86_64 aarch64; do
+            expected+=("tohru-$arch-linux.tar.gz" "tohru-$arch-linux-origin.tar.gz" "Tohru-$arch.AppImage")
+          done
+          missing=0
+          for file in "${expected[@]}"; do
+            [[ -s $file ]] || { echo "::error::Missing release artifact $file"; missing=1; }
+          done
+          ls -l
+          exit "$missing"
+
       - name: Pin the AUR-ready PKGBUILD to this tag's source archive
         env:
           TAG: ${{ github.ref_name }}
@@ -50,18 +98,17 @@ jobs:
         run: |
           sum=$(curl --fail --location --silent --show-error \
             "https://github.com/$REPOSITORY/archive/refs/tags/$TAG.tar.gz" | sha256sum | cut -d' ' -f1)
-          version=${TAG#v}
-          sed -i -e "s/^pkgver=.*/pkgver=${version//-/_}/" -e "0,/'SKIP'/s//'$sum'/" dist/PKGBUILD
-          rm -f dist/binfmt-vm-console.log
+          sed -i "0,/'SKIP'/s//'$sum'/" dist/PKGBUILD
 
       - name: Write checksums
         working-directory: dist
-        run: sha256sum tohru-* Tohru-* PKGBUILD > SHA256SUMS
+        run: sha256sum tohru-* tohru_*.deb Tohru-* PKGBUILD > SHA256SUMS
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/tohru-*
+            dist/tohru_*.deb
             dist/Tohru-*
             dist/PKGBUILD
             dist/SHA256SUMS
@@ -73,4 +120,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --verify-tag --title "Tohru $TAG" --generate-notes \
-            dist/tohru-* dist/Tohru-* dist/PKGBUILD dist/SHA256SUMS
+            dist/tohru-* dist/tohru_*.deb dist/Tohru-* dist/PKGBUILD dist/SHA256SUMS

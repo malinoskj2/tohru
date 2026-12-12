@@ -20,7 +20,7 @@ DESKTOP_KEYS = {
     'XDG_CURRENT_DESKTOP', 'XDG_SESSION_DESKTOP', 'LANG', 'XMODIFIERS',
     'GTK_IM_MODULE', 'QT_IM_MODULE', 'ELECTRON_OZONE_PLATFORM_HINT',
 }
-TRUSTED_PATH = os.environ.get('TOHRU_ORCA_TRUSTED_PATH') or ':'.join((
+LAUNCH_PATH = os.environ.get('TOHRU_ORCA_LAUNCH_PATH') or ':'.join((
     '/run/current-system/sw/bin',
     f'/etc/profiles/per-user/{pwd.getpwuid(os.getuid()).pw_name}/bin',
     '/usr/local/bin', '/usr/bin', '/bin',
@@ -60,7 +60,7 @@ def birth(pid):
 def desktop_environment(original, coreutils):
     # Do not copy provider handoff, Node mode/options or old bundle library variables.
     env = {k: v for k, v in original.items() if k in DESKTOP_KEYS or k.startswith('LC_')}
-    env['PATH'] = str(coreutils) + ':' + TRUSTED_PATH
+    env['PATH'] = str(coreutils) + ':' + LAUNCH_PATH
     return env
 
 
@@ -213,11 +213,11 @@ def prepare(args):
     pid = raw['app']['pid']
     old = dict(v.split(b'=', 1) for v in Path('/proc', str(pid), 'environ').read_bytes().split(b'\0') if b'=' in v)
     original = {k.decode(): v.decode() for k, v in old.items()}
-    found_dirname = shutil.which('dirname', path=TRUSTED_PATH)
+    found_dirname = shutil.which('dirname', path=LAUNCH_PATH)
     if not found_dirname:
         raise ValueError('No coreutils dirname in the active host profiles')
     dirname = Path(found_dirname).resolve()
-    systemctl = shutil.which('systemctl', path=TRUSTED_PATH)
+    systemctl = shutil.which('systemctl', path=LAUNCH_PATH)
     manager = dict(line.split('=', 1) for line in checked([systemctl, '--user', 'show-environment']).splitlines() if '=' in line)
     # Electron may scrub its inherited environment. The user manager retains the
     # desktop session; explicit process values win, with uid identity as fallback.

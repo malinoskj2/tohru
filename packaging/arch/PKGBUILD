@@ -1,6 +1,7 @@
 # Maintainer: Tohru project <https://github.com/malinoskj2/tohru/issues>
 pkgname=tohru
-pkgver=0.1.0
+_version=0.1.0
+pkgver=${_version//-/_}
 pkgrel=1
 pkgdesc='Glassy Wayland desktop shell: bar, popups, launcher, notifications, lock screen and polkit agent'
 arch=('x86_64' 'aarch64')
@@ -24,14 +25,14 @@ optdepends=('hyprland: the tested compositor'
             'grim: screenshots of outputs'
             'python: optional standalone helpers')
 options=('!lto')
-_pleamar_rev=dc902feb0ee9058b7db7c2bc2c9d59d9f655fd86
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+_pleamar_rev=e71fcd41112805d5dd50cafaf8fb204b27f453a1
+source=("$pkgname-$_version.tar.gz::$url/archive/refs/tags/v$_version.tar.gz"
         "pleamar-$_pleamar_rev.tar.gz::https://github.com/k4ditano/pleamar/archive/$_pleamar_rev.tar.gz")
 sha256sums=('SKIP'
-            '3b9e9320c4240ff0af7b43d5bba6bc8625f5f8d110c75eefd0d9904cbf1bafbf')
+            '234ddd2417291fae06abac0a90e32802cfc8bdfec6541eac04746b5104562fc4')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
   rm -rf .tmp/pleamar-runtime
   TOHRU_PLEAMAR_ARCHIVE="$srcdir/pleamar-$_pleamar_rev.tar.gz" ./runtime/pleamar/prepare.sh
   export RUSTUP_TOOLCHAIN=stable
@@ -40,14 +41,15 @@ prepare() {
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
+  [[ $(<VERSION) == "$_version" ]] || { echo "VERSION says $(<VERSION), not $_version" >&2; return 1; }
   export RUSTUP_TOOLCHAIN=stable CARGO_NET_OFFLINE=true
   ./build.sh
 }
 
 package() {
-  cd "$pkgname-$pkgver"
-  ./build.sh install --destdir "$pkgdir" --prefix /usr --version "$pkgver"
+  cd "$pkgname-$_version"
+  ./build.sh install --destdir "$pkgdir" --prefix /usr
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 .tmp/pleamar-runtime/LICENSE "$pkgdir/usr/share/licenses/$pkgname/PLEAMAR-LICENSE"
 }

@@ -125,6 +125,12 @@ differs() {
     count=$(cmp -l "$work/$1.ppm" "$work/$2.ppm" 2>/dev/null | wc -l)
     [[ $count -ge ${3:-2000} ]]
 }
+wait_for_quietly() {
+    local limit=$1
+    shift
+    for _ in $(seq $((limit * 4))); do "$@" >/dev/null 2>&1 && return 0; sleep 0.25; done
+    return 1
+}
 wait_for() {
     local what=$1 limit=$2
     shift 2
@@ -134,6 +140,20 @@ wait_for() {
 }
 say() { "$pleamar" --say "$1" "$2" 2>/dev/null; }
 answers() { local reply; reply=$(say "$1" "$2") && [[ -n $reply && $reply != \?* ]]; }
+is() { [[ $(say "$1" "get $2") == "$3" ]]; }
+closed() { is "$1" "$2" false || ! answers "$1" "get $2"; }
+changed() { grim -t ppm -o "$output" "$work/probe.ppm" && differs base probe "${1:-2000}"; }
+# Waits for the screen to hold still between two captures, so the next baseline is not mid-animation.
+settle() {
+    grim -t ppm -o "$output" "$work/settle-a.ppm"
+    for _ in $(seq 20); do
+        sleep 0.25
+        grim -t ppm -o "$output" "$work/settle-b.ppm"
+        cmp -s "$work/settle-a.ppm" "$work/settle-b.ppm" && return 0
+        mv "$work/settle-b.ppm" "$work/settle-a.ppm"
+    done
+}
+
 
 shot 00-empty
 wf-recorder -o "$output" -c libx264 -p preset=ultrafast -p crf=30 -r 15 -f "$out/session.mp4" \
@@ -155,7 +175,7 @@ start tohru-notifications-run
 if wait_for "bar answers" 90 answers tohru 'get bar_date'; then
     pass "bar answers (bar_date $(say tohru 'get bar_date'))"
 fi
-sleep 3
+settle
 shot 01-bar
 cmp -s "$work/00-empty.ppm" "$work/01-bar.ppm" && fail "bar draws (screen unchanged)" || pass "bar draws"
 
@@ -175,64 +195,83 @@ else
     fi
 fi
 
+# widget LABEL TARGET FACT OPEN CLOSE: the fact must turn true and the screen change from a
+# fresh baseline, then the fact must turn false again.
 step=10
-panel() {
-    local name=$1
-    tohru panel open "$name" >> "$out/cli.log" 2>&1 || { fail "tohru panel open $name"; return; }
-    sleep 2.5
-    shot "$step-panel-$name"
-    differs 01-bar "$step-panel-$name" && pass "panel $name shows" || fail "panel $name shows (no change from the bar)"
-    tohru panel close >> "$out/cli.log" 2>&1
-    sleep 1
+widget() {
+    local label=$1 target=$2 fact=$3 open=$4 close=$5
+    settle
+    grim -t ppm -o "$output" "$work/base.ppm"
+    # shellcheck disable=SC2086
+    $open >> "$out/cli.log" 2>&1 || { fail "$label: $open"; return; }
+    if wait_for "$label opens ($target $fact)" 15 is "$target" "$fact" true &&
+        wait_for "$label shows (screen unchanged)" 10 changed; then
+        pass "$label shows"
+    fi
+    shot "$step-$label"
+    if [[ -n $close ]]; then
+        # shellcheck disable=SC2086
+        $close >> "$out/cli.log" 2>&1
+        wait_for "$label closes ($target $fact)" 15 closed "$target" "$fact" && pass "$label closes"
+    fi
     step=$((step + 1))
 }
-for name in sound calendar network media bluetooth wallpaper tray info about; do panel "$name"; done
-
-tohru notifications open >> "$out/cli.log" 2>&1; sleep 2.5; shot "$step-notification-center"
-differs 01-bar "$step-notification-center" && pass "notification center shows" || fail "notification center shows"
-tohru notifications close >> "$out/cli.log" 2>&1; sleep 1; step=$((step + 1))
-
+for name in sound calendar network media bluetooth wallpaper tray info about; do
+    case $name in
+        calendar) fact=cal_open ;;
+        network) fact=net_open ;;
+        bluetooth) fact=bt_open ;;
+        wallpaper) fact=wall_open ;;
+        info|about) fact=${name}_visible ;;
+        *) fact=${name}_open ;;
+    esac
+    widget "panel-$name" tohru "$fact" "tohru panel open $name" "tohru panel close"
+done
+widget notification-center tohru-notifications center_open "tohru notifications open" "tohru notifications close"
 if command -v notify-send >/dev/null; then
-    notify-send -a tohru-ci 'Tohru CI' 'A test notification' && sleep 2.5
-    shot "$step-toast"
-    differs 01-bar "$step-toast" && pass "notification toast shows" || fail "notification toast shows"
-    step=$((step + 1)); sleep 4
+    widget toast tohru-notifications toasts_open "notify-send -a tohru-ci Tohru-CI A-test-notification" ""
+    wait_for "toast expires" 20 is tohru-notifications toasts_open false
 fi
 
-tohru launcher open >> "$out/cli.log" 2>&1; sleep 2.5; shot "$step-launcher"
-differs 01-bar "$step-launcher" && pass "launcher shows" || fail "launcher shows"
-step=$((step + 1))
-wtype 'term'; sleep 1.5; shot "$step-launcher-typed"
-differs "$((step - 1))-launcher" "$step-launcher-typed" 500 && pass "launcher takes typed text" || fail "launcher takes typed text"
-step=$((step + 1))
-wtype -k Escape; sleep 1.5
-tohru launcher close >> "$out/cli.log" 2>&1; sleep 1
+widget launcher tohru-launcher launcher_visible "tohru launcher open" ""
+# The query is read back over IPC, so a blinking caret cannot pass or fail this. Keyboard
+# focus arrives a moment after the launcher maps, so the first letter is retried until it lands.
+# A slow software renderer can lose the first focus and close the launcher, so it is reopened.
+for _ in $(seq 20); do
+    if ! is tohru-launcher launcher_visible true; then
+        log "note: the launcher closed before taking text; reopening"
+        tohru launcher open >> "$out/cli.log" 2>&1
+        wait_for_quietly 15 is tohru-launcher launcher_visible true
+    fi
+    wtype t
+    wait_for_quietly 1 is tohru-launcher launcher_query t && break
+done
+wtype erm
+wait_for "launcher takes typed text" 10 is tohru-launcher launcher_query term && pass "launcher takes typed text"
+shot "$step-launcher-typed"; step=$((step + 1))
+wtype -k Escape
+wait_for "Escape clears the query" 10 is tohru-launcher launcher_query "" && pass "Escape clears the query"
+wtype -k Escape
+wait_for "Escape closes the launcher" 10 is tohru-launcher launcher_visible false && pass "Escape closes the launcher"
 
-tohru session open >> "$out/cli.log" 2>&1; sleep 2.5; shot "$step-session-menu"
-differs 01-bar "$step-session-menu" && pass "session menu shows" || fail "session menu shows"
-tohru session close >> "$out/cli.log" 2>&1; sleep 1; step=$((step + 1))
-
-tohru assistant open >> "$out/cli.log" 2>&1; sleep 3; shot "$step-assistant"
-differs 01-bar "$step-assistant" && pass "assistant shows" || fail "assistant shows"
-tohru assistant close >> "$out/cli.log" 2>&1; sleep 1; step=$((step + 1))
-
-tohru settings open >> "$out/cli.log" 2>&1; sleep 5; shot "$step-settings"
-differs 01-bar "$step-settings" && pass "settings shows" || fail "settings shows"
-tohru settings close >> "$out/cli.log" 2>&1; sleep 1.5; step=$((step + 1))
+widget session-menu tohru-session open "tohru session open" "tohru session close"
+widget assistant tohru ai_open "tohru assistant open" "tohru assistant close"
+widget settings tohru-settings settings_open "tohru settings open" "tohru settings close"
 
 # Real input: click the clock and expect the calendar to open.
 # The clock is the rightmost text on the bar: find its last bright pixel on the bar's middle row.
+settle
 clock_end=$(grim -g "0,15 ${width}x1" -t ppm - | tail -c $((width * 3)) | od -An -v -tu1 -w3 |
     awk '$1 > 170 && $2 > 170 && $3 > 170 { x = NR - 1 } END { print x + 0 }')
 if ((clock_end > width / 2)); then
     x=$((clock_end - 25))
-    pointer move "$x" 15; sleep 0.5
-    pointer click "$x" 15; sleep 2.5
+    pointer move "$x" 15
+    pointer click "$x" 15
+    wait_for "pointer click on the clock (x=$x) opens the calendar" 10 is tohru cal_open true &&
+        pass "pointer click on the clock (x=$x) opens the calendar"
     shot "$step-clock-click"
-    [[ $(say tohru 'get cal_open') == true ]] && pass "pointer click on the clock (x=$x) opens the calendar" ||
-        fail "pointer click on the clock (x=$x) opens the calendar (cal_open=$(say tohru 'get cal_open'))"
-    wtype -k Escape; sleep 1.5
-    [[ $(say tohru 'get cal_open') == false ]] && pass "Escape closes the calendar" || fail "Escape closes the calendar"
+    wtype -k Escape
+    wait_for "Escape closes the calendar" 10 is tohru cal_open false && pass "Escape closes the calendar"
     step=$((step + 1))
 else
     fail "found the clock on the bar (rightmost bright pixel at $clock_end)"

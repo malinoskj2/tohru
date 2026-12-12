@@ -21,6 +21,17 @@ Every route except Nix leaves out the Hyprland effects plugin and the voice serv
 (see [Not included outside Nix](#not-included-outside-nix)). After any route,
 continue at [After installing](#after-installing).
 
+## Verifying a download
+
+Every release file is listed in `SHA256SUMS` and carries a build-provenance
+attestation that shows this repository's release workflow built it, and from which
+commit. Check both before installing (`gh` is the GitHub CLI):
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify Tohru-x86_64.AppImage --repo malinoskj2/tohru   # each file you downloaded
+```
+
 ## GPU drivers
 
 Tohru draws with Vulkan (or EGL) through your system's GPU driver, and every route
@@ -155,9 +166,16 @@ tohru --version && tohru doctor
 `install.sh` copies the handler and its loader to `/usr/local/lib/tohru-origin`
 (root-owned, so the boot unit never runs files a user can change). It pins the BPF
 program at `/sys/fs/bpf/tohru_origin` and registers the `binfmt_misc` entry
-`tohru-origin`. It also installs `tohru-origin-binfmt.service` to do the same at boot.
+`tohru-origin`. For later boots it writes `/etc/binfmt.d/tohru-origin.conf`, which
+`systemd-binfmt` registers along with every other entry, and enables
+`tohru-origin-binfmt.service`, which loads and pins the BPF program just before
+`systemd-binfmt` runs. Running `sudo /usr/local/lib/tohru-origin/tohru-origin-binfmt start`
+reloads the program and registers the entry again.
 `sudo tohru/binfmt/install.sh --no-boot` registers it only until the next reboot.
-`sudo tohru/binfmt/install.sh uninstall` removes all of it.
+`sudo tohru/binfmt/install.sh uninstall` removes all of it. On a distribution that keeps
+`/etc/systemd/system` or `/etc/binfmt.d` read-only, set `TOHRU_ORIGIN_UNIT_DIR` (for
+example `/etc/systemd/system.control`) or `TOHRU_ORIGIN_BINFMT_DIR` for every
+`install.sh` command.
 
 To check that the handler is active:
 
@@ -172,8 +190,10 @@ works
 
 The handler matches only ELF files whose interpreter starts with `$ORIGIN/`. It
 resolves `$ORIGIN` to the directory the executable really lives in, following
-symlinks. It never matches setuid or setgid files. Do not give these binaries file
-capabilities. Without the handler, running one fails with "No such file or
+symlinks. It never matches setuid or setgid files. It cannot see file capabilities:
+BPF programs on Linux 7.3 may read only `user.*` and `security.bpf.*` extended
+attributes, not `security.capability`, so never give these binaries capabilities with
+`setcap`. Without the handler, running one fails with "No such file or
 directory" (the kernel looks for a loader literally named `$ORIGIN/...`).
 
 **Older kernels, or without root:** `tohru/relocate` rewrites each binary's

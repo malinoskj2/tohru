@@ -94,7 +94,7 @@ These are in logical pixels within the 150 px cell.
 - **Eye and mouth patches:** cut from the glance, blink and viseme keys against neutral, with feathered masks.
 - **Heart:** drawn procedurally in the palette's peach, pink and lavender.
 
-The prior generators were archived during worktree cleanup; see the archive index at `/home/jesse/projects/tohru/.tmp/asset-archive.md` and its external manifests. The new workflow, source drawings, registrations and packing tools are retained in `tools/dragon/`; the old body sheet is retained there as a reproducible input.
+The prior generators were archived during worktree cleanup; see the maintainer's asset archive index (`.tmp/asset-archive.md` in their checkout) and its external manifests. The new workflow, source drawings, registrations and packing tools are retained in `tools/dragon/`; the old body sheet is retained there as a reproducible input.
 
 ## New art provenance and reproduction
 

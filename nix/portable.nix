@@ -1,5 +1,5 @@
 { lib, stdenv, runCommand, fetchurl, patchelf, squashfsTools, glibc, libbpf, elfutils, zlib, zstd
-, llvmPackages, linuxHeaders, tohru, version ? "0.1.0" }:
+, llvmPackages, linuxHeaders, tohru, version ? tohru.version }:
 let
   # The host's ld.so.cache is how the bundled loader finds the host's GPU drivers, PAM and its modules.
   glibcHostCache = glibc.overrideAttrs (old: {

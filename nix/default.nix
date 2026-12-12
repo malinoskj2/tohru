@@ -111,7 +111,7 @@ let
   desktop = callPackage ./desktop.nix { };
 in stdenvNoCC.mkDerivation {
   pname = "tohru-shell";
-  version = "0.1.0";
+  version = lib.fileContents ../VERSION;
   src = source;
   nativeBuildInputs = [ makeWrapper ];
   dontBuild = true;
@@ -126,7 +126,7 @@ in stdenvNoCC.mkDerivation {
     cp LICENSE $out/share/tohru/LICENSE
     cp bin/tohru bin/tohru-run bin/tohru-settings-run bin/tohru-session-run \
       bin/tohru-launcher-run bin/tohru-notifications-run bin/tohru-lock bin/tohru-greeter bin/tohru-media-art bin/tohru-polkit-run bin/tohru-dev $out/bin/
-    wrapProgram $out/bin/tohru --set TOHRU_RUNTIME ${runtime}/bin/pleamar --set TOHRU_VERSION "0.1.0" --prefix PATH : "$out/bin:${lib.makeBinPath [ fontconfig util-linux systemd coreutils procps wayland-utils swayidle mpvpaper wl-clipboard xdg-terminal-exec ]}"
+    wrapProgram $out/bin/tohru --set TOHRU_RUNTIME ${runtime}/bin/pleamar --set TOHRU_VERSION "${lib.fileContents ../VERSION}" --prefix PATH : "$out/bin:${lib.makeBinPath [ fontconfig util-linux systemd coreutils procps wayland-utils swayidle mpvpaper wl-clipboard xdg-terminal-exec ]}"
     wrapProgram $out/bin/tohru-assistant --prefix PATH : ${lib.makeBinPath [ libnotify ]}
     wrapProgram $out/bin/tohru-run \
       --prefix PATH : "$out/bin:${lib.makeBinPath [ fontconfig util-linux systemd coreutils procps wayland-utils swayidle mpvpaper wl-clipboard xdg-terminal-exec ]}" \

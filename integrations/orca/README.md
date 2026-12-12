@@ -130,7 +130,7 @@ The final `desktop-voice-completion-observability.patch` (`--stage completion`) 
 
 ## Independently supervised host reload
 
-`restart-supervisor.py` separates the installed CLI launcher from the GUI executable and queues a controller plus a separate GUI systemd user unit. It never stops the persistent PTY daemon. It verifies the prepared PID/runtime/process birth, preserves the desktop/profile, supplies an explicit essential-tool PATH (the NixOS system and per-user profiles, then `/usr/local/bin`, `/usr/bin` and `/bin`; set `TOHRU_ORCA_TRUSTED_PATH` to replace it), and records shutdown, launch exit, ownership and readiness separately. A ready process from manual recovery does not count as an automatic launch. A failed launch gets at most one retry; an active launch with uncertain readiness is retained for inspection.
+`restart-supervisor.py` separates the installed CLI launcher from the GUI executable and queues a controller plus a separate GUI systemd user unit. It never stops the persistent PTY daemon. It verifies the prepared PID/runtime/process birth, preserves the desktop/profile, supplies an explicit essential-tool PATH (the NixOS system and per-user profiles, then `/usr/local/bin`, `/usr/bin` and `/bin`; set `TOHRU_ORCA_LAUNCH_PATH` to replace it; it is used as given, not checked, so point it only at root-owned directories), and records shutdown, launch exit, ownership and readiness separately. A ready process from manual recovery does not count as an automatic launch. A failed launch gets at most one retry; an active launch with uncertain readiness is retained for inspection.
 
 Prepare and rehearse without stopping the running app:
 

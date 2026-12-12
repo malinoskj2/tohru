@@ -4,7 +4,7 @@ This expands the shipped illustrated puppet. Twenty redrawn airborne keys change
 
 `art/hover-source.png` is the original cloud output; `art/prompts.md` preserves its exact prompt and character reference. `art/poses.json` owns the names, measured eye/mouth coordinates, semantic groups and body descriptions. `art/legacy-body.webp` preserves the previous 202-frame sheet. `art/inbetweens/row*.png` retain four cloud-drawn animation sheets. `art/inbetweens/registration.json` selects three safe intermediate drawings for each sequence, including appropriate existing keys for gradual facing changes. The duplicate-head drawing at sheet 2, cell 5 is excluded. `art/transitions/*.webp` retain the selected 17-frame lossless strips independently of model availability. `art/model-provenance.json` records the offline RIFE interpolation checkpoint and runner. `art/packing.json` records dimensions, bytes, source RGBA costs and logical display budgets. `art/travel-registration.json` retains the moving mouth anchors.
 
-Previous conversational-key generators were located through `/home/jesse/projects/tohru/.tmp/asset-archive.md` and the merged-children manifest (`dragon-talk-poses/.tmp/pack-talk-poses.py`). They are not needed to regenerate this expansion. The legacy sheet is an input snapshot; its original commit and checksum are in `art/legacy-provenance.json`.
+Previous conversational-key generators were located through the maintainer's asset archive index (`.tmp/asset-archive.md` in their checkout) and the merged-children manifest (`dragon-talk-poses/.tmp/pack-talk-poses.py`). They are not needed to regenerate this expansion. The legacy sheet is an input snapshot; its original commit and checksum are in `art/legacy-provenance.json`.
 
 ## Repack without models
 

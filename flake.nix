@@ -37,8 +37,8 @@
           tohru-youtube-extension = pkgs.callPackage ./nix/youtube-extension.nix { };
           tohru-youtube-native = pkgs.callPackage ./nix/youtube-native.nix { desktop = tohru.desktop; };
         } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
-          # Boots the pinned Linux 7.3 under QEMU and runs the binfmt tarball as a non-Nix host would.
-          tohru-binfmt-vm-test = pkgs.callPackage ./nix/binfmt/vm-test.nix { binfmtTarball = portable.binfmtTarball; };
+          # Boots the pinned Linux 7.3 with systemd and runs the binfmt tarball with the host's PAM found through ld.so.cache.
+          tohru-binfmt-vm-test = import ./nix/binfmt/vm-test.nix { inherit pkgs; binfmtTarball = portable.binfmtTarball; };
           # Hyprland 0.57.2 with the plugin loaded on a virtio-gpu render node; $out/session holds the recording and status.
           tohru-hyprland-session = import ./nix/tests/hyprland-session.nix {
             inherit pkgs;

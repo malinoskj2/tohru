@@ -2,7 +2,9 @@
 // A binfmt_misc handler (Linux 7.3+, CONFIG_BINFMT_MISC_BPF) that runs ELF
 // executables whose PT_INTERP starts with "$ORIGIN/" with the loader at that
 // path relative to the executable's own directory, as ld.so treats $ORIGIN in
-// RUNPATH. Setuid and setgid executables never match.
+// RUNPATH. Setuid and setgid executables never match. File capabilities are not
+// checked: the 7.3 kfuncs read only user.* and security.bpf.* extended attributes,
+// not security.capability, so these binaries must never be given capabilities.
 #include <linux/types.h>
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
@@ -92,13 +94,19 @@ struct {
 	__type(value, struct scratch);
 } per_thread SEC(".maps");
 
-// Reads PT_INTERP into interp and returns its length without the NUL, or a negative errno.
-static int read_interp(struct file *file, char *interp)
+struct interp {
+	__u64 offset;
+	__u64 size;
+};
+
+// Finds PT_INTERP and checks that it starts with "$ORIGIN/", reading only into the stack.
+static bool origin_interp(struct file *file, struct interp *found)
 {
 	struct bpf_dynptr ptr;
 	struct elf64_ehdr ehdr;
 	struct elf64_phdr phdr;
-	int len = -ENOEXEC;
+	char prefix[ORIGIN_LEN];
+	bool ok = 0;
 
 	if (bpf_dynptr_from_file(file, 0, &ptr))
 		goto out;
@@ -114,16 +122,38 @@ static int read_interp(struct file *file, char *interp)
 			break;
 		if (phdr.p_type != PT_INTERP)
 			continue;
-		__u64 size = phdr.p_filesz;
-		if (size <= ORIGIN_LEN + 1 || size > INTERP_LEN)
+		if (phdr.p_filesz <= ORIGIN_LEN + 1 || phdr.p_filesz > INTERP_LEN)
 			break;
-		if (bpf_dynptr_read(interp, size, &ptr, phdr.p_offset, 0))
+		if (bpf_dynptr_read(prefix, ORIGIN_LEN, &ptr, phdr.p_offset, 0))
 			break;
-		if (interp[(size - 1) & (INTERP_LEN - 1)] != '\0')
-			break;
-		len = size - 1;
+		ok = !bpf_strncmp(prefix, ORIGIN_LEN, ORIGIN);
+		found->offset = phdr.p_offset;
+		found->size = phdr.p_filesz;
 		break;
 	}
+out:
+	bpf_dynptr_file_discard(&ptr);
+	return ok;
+}
+
+// Reads the whole PT_INTERP found by origin_interp; returns its length without the NUL.
+static int read_interp(struct file *file, const struct interp *found, char *interp)
+{
+	struct bpf_dynptr ptr;
+	__u64 size = found->size;
+	int len = -ENOEXEC;
+
+	if (size <= ORIGIN_LEN + 1 || size > INTERP_LEN)
+		return len;
+	if (bpf_dynptr_from_file(file, 0, &ptr))
+		goto out;
+	if (bpf_dynptr_read(interp, size, &ptr, found->offset, 0))
+		goto out;
+	if (interp[(size - 1) & (INTERP_LEN - 1)] != '\0')
+		goto out;
+	if (bpf_strncmp(interp, ORIGIN_LEN, ORIGIN))
+		goto out;
+	len = size - 1;
 out:
 	bpf_dynptr_file_discard(&ptr);
 	return len;
@@ -149,19 +179,9 @@ SEC("struct_ops.s/match")
 bool BPF_PROG(origin_match, struct linux_binprm *bprm)
 {
 	struct file *file = bprm->file;
-	struct scratch *s;
-	bool found = 0;
-	__u64 key;
+	struct interp found;
 
-	if (!file || privileged(file))
-		return 0;
-	s = scratch(&key);
-	if (!s)
-		return 0;
-	if (read_interp(file, s->interp) > ORIGIN_LEN)
-		found = !bpf_strncmp(s->interp, ORIGIN_LEN, ORIGIN);
-	bpf_map_delete_elem(&per_thread, &key);
-	return found;
+	return file && !privileged(file) && origin_interp(file, &found);
 }
 
 struct walk {
@@ -199,16 +219,16 @@ int BPF_PROG(origin_load, struct linux_binprm *bprm)
 {
 	struct file *file = bprm->file;
 	struct walk walk = { .slash = -1 };
+	struct interp found;
 	struct scratch *s;
-	int interp_len, err = -ENOEXEC;
+	int err = -ENOEXEC;
 
-	if (!file || privileged(file))
+	if (!file || privileged(file) || !origin_interp(file, &found))
 		return -ENOEXEC;
 	s = scratch(&walk.key);
 	if (!s)
 		return -ENOEXEC;
-	interp_len = read_interp(file, s->interp);
-	if (interp_len <= ORIGIN_LEN || bpf_strncmp(s->interp, ORIGIN_LEN, ORIGIN))
+	if (read_interp(file, &found, s->interp) <= ORIGIN_LEN)
 		goto out;
 	// The executable's real path: symlinks to it resolve to the directory it lives in.
 	walk.len = bpf_path_d_path(&file->f_path, s->path, PATH_LEN);
