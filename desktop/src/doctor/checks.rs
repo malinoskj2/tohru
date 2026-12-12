@@ -498,23 +498,35 @@ impl Doctor<'_> {
 
     fn wallpaper(&mut self) {
         let enabled = self.flag("wallpaper.enabled");
-        let executable = self
-            .text("wallpaper.executable")
-            .unwrap_or("mpvpaper")
-            .to_owned();
-        let state = if !enabled {
-            "disabled"
-        } else if self.host.which(&executable) {
-            "configured"
-        } else {
-            "missing"
+        let found = |checks: &Self, name: &str, default: &str| {
+            let executable = checks.text(name).unwrap_or(default).to_owned();
+            checks.host.which(&executable)
+        };
+        let video = found(self, "wallpaper.executable", "mpvpaper");
+        let still = found(self, "wallpaper.still_executable", "swaybg");
+        let state = |present: bool| match (enabled, present) {
+            (false, _) => "disabled",
+            (true, true) => "configured",
+            (true, false) => "missing",
         };
         let detail = if enabled {
             "Explicit ownership enabled"
         } else {
             "Explicit ownership disabled"
         };
-        self.add("wallpaper", state, detail, "Configure wallpaper.directory, install mpvpaper, and start only Tohru's owner if desired");
+        self.add("wallpaper", state(video || still), detail, "Configure wallpaper.directory, install mpvpaper for videos or swaybg for stills, and start only Tohru's owner if desired");
+        self.add(
+            "wallpaper.video",
+            state(video),
+            "wallpaper.executable plays video wallpapers",
+            "Install mpvpaper or set wallpaper.executable; stills work without it",
+        );
+        self.add(
+            "wallpaper.still",
+            state(still),
+            "wallpaper.still_executable draws still wallpapers",
+            "Install swaybg or set wallpaper.still_executable; videos work without it",
+        );
         let supervisor = paths::bin_dir().join("tohru-wallpaper");
         let status = if enabled {
             self.host

@@ -122,6 +122,14 @@ fn a_failed_owned_wallpaper_is_not_healthy() {
         (check.state.as_str(), check.required, check.severity),
         ("backend-errors", true, Severity::Error)
     );
+    for name in ["wallpaper", "wallpaper.video", "wallpaper.still"] {
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.name == name)
+            .unwrap();
+        assert_eq!(check.state, "configured", "{name}");
+    }
 }
 
 #[test]

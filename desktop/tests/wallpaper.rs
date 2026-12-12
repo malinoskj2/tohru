@@ -45,6 +45,11 @@ impl Desktop {
                 root.path().display()
             ),
         );
+        common::script(
+            &root.path().join("bin"),
+            "ffmpeg",
+            "for argument; do case \"$argument\" in *broken*) exit 1;; esac; done\n",
+        );
         let still = common::script(
             &root.path().join("bin"),
             "swaybg",
@@ -693,5 +698,113 @@ fn a_still_drawer_that_dies_leaves_the_committed_video_playing() {
     desktop.settle((1, 0));
     assert_eq!(desktop.assigned(), json!({"DP-1": video}));
     assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(video));
+    assert!(owner.stop());
+}
+
+fn mpvpaper_pid(desktop: &Desktop) -> i32 {
+    pid(desktop, "DP-1").unwrap()
+}
+
+#[test]
+fn an_image_that_does_not_decode_leaves_the_shown_still() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let moon = desktop.still("moon.png");
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    let broken = desktop.still("broken.png");
+    assert!(
+        desktop
+            .error(&["apply", "DP-1", &broken])
+            .contains("does not decode")
+    );
+    assert!(
+        desktop
+            .error(&["load", "DP-1", &broken])
+            .contains("does not decode")
+    );
+    desktop.settle((0, 1));
+    assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(moon));
+    assert!(owner.stop());
+}
+
+#[test]
+fn a_previewed_still_parks_the_video_so_reverting_is_a_loadfile() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let video = desktop.file();
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &video]),
+        json!({"ok": true})
+    );
+    desktop.settle((1, 0));
+    let first = mpvpaper_pid(&desktop);
+    desktop.loaded.lock().unwrap().clear();
+
+    let moon = desktop.still("moon.png");
+    assert_eq!(desktop.json(&["load", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((1, 1));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["backend"], "still");
+    assert_eq!(
+        desktop.loaded.lock().unwrap().clone(),
+        [json!(["set_property", "pause", true])]
+    );
+
+    assert_eq!(
+        desktop.json(&["load", "DP-1", &video, "3"]),
+        json!({"ok": true})
+    );
+    desktop.settle((1, 0));
+    assert_eq!(mpvpaper_pid(&desktop), first);
+    let loaded = desktop.loaded.lock().unwrap().clone();
+    assert_eq!(
+        loaded[1..],
+        [
+            json!(["loadfile", video, "replace"]),
+            json!(["seek", 3.0, "absolute"])
+        ]
+    );
+    assert_eq!(desktop.json(&["playing", "DP-1"])["backend"], "video");
+
+    assert_eq!(desktop.json(&["load", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((1, 1));
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
+    assert!(owner.stop());
+    desktop.settle((0, 0));
+}
+
+#[test]
+fn reverting_a_video_preview_to_the_committed_still_ends_mpvpaper() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let moon = desktop.still("moon.png");
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    let video = desktop.file();
+    assert_eq!(desktop.json(&["load", "DP-1", &video]), json!({"ok": true}));
+    desktop.settle((1, 0));
+    assert_eq!(desktop.json(&["load", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert!(owner.stop());
+}
+
+#[test]
+fn stills_work_without_mpvpaper() {
+    let desktop = Desktop::new(true);
+    std::fs::remove_file(desktop.path("bin/mpvpaper")).unwrap();
+    let owner = desktop.serve();
+    let moon = desktop.still("moon.png");
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert!(
+        desktop
+            .error(&["apply", "DP-1", &desktop.file()])
+            .contains("mpvpaper executable is missing")
+    );
+    desktop.settle((0, 1));
+    assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
     assert!(owner.stop());
 }

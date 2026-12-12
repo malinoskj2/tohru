@@ -8,9 +8,16 @@ The helper owns a standalone opt-in wallpaper lifecycle instead of connecting
 to a separate desktop's player sockets. Videos play in mpvpaper; a still image is
 drawn by `wallpaper.still_executable` (swaybg by default), which keeps one
 shared-memory buffer per output and then sits idle, so no video player or GPU
-decoder stays loaded for it. Choosing a video on an output showing a still starts
-mpvpaper again, and choosing a still stops it; the outgoing process exits only
-after its replacement is up. `pause` and `seek` succeed without effect on a still. Configure `[wallpaper]` in Tohru TOML and
+decoder stays loaded for it. A still is decoded with FFmpeg first, so an image
+that does not decode leaves the current wallpaper alone. A still replaces a video
+once the drawer has been up for 300 ms, and a video replaces a still only once
+mpvpaper reports a position in the new file. Previewing a still over a video
+pauses that mpvpaper and keeps it underneath, so going back to the video is a
+`loadfile`; applying the still, or going back to the committed still, ends it.
+mpvpaper is needed only when a video plays, so still-only setups work without it.
+`pause` and `seek` succeed without effect on a still.
+
+Configure `[wallpaper]` in Tohru TOML and
 start its generated user service; see [standalone setup](../../docs/standalone.md#wallpaper-ownership).
 
 | Command | Behavior |
