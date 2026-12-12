@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# Usage: tests/distro/session.sh OUT_DIR [--appimage FILE | --tree DIR] [--stay SECONDS]
+# Usage: tests/distro/session.sh OUT_DIR [--appimage FILE | --tree DIR] [--attach OUTPUT]
+#                                [--pointer FILE] [--stay SECONDS]
 #
 # Runs an installed Tohru (the distribution package by default, an AppImage, or an
-# unpacked tarball) in a private headless Sway with the CPU renderer, drives every
+# unpacked tarball) in a private headless Sway with the CPU renderer, or with
+# --attach in the compositor already named by WAYLAND_DISPLAY, capturing OUTPUT. It drives every
 # widget through `tohru` and through real virtual pointer and keyboard input, and
 # records the run: OUT_DIR/session.mp4, one PNG per step, logs, doctor.json and
 # summary.txt. Exits non-zero when a check fails.
 #
 # Needs sway, grim, wf-recorder, wtype, dbus-run-session, a Vulkan driver (lavapipe
 # is enough), and a C compiler with libwayland-client and wayland-scanner for the
-# pointer helper.
+# pointer helper (or a prebuilt one from --pointer).
 set -uo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname -- "$(dirname -- "$here")")
-out=${1:?usage: session.sh OUT_DIR [--appimage FILE | --tree DIR] [--stay SECONDS]}
+args=("$@")
+out=${1:?usage: session.sh OUT_DIR [--appimage FILE | --tree DIR] [--attach OUTPUT] [--pointer FILE] [--stay SECONDS]}
 shift
-mode=package target='' stay=${TOHRU_SESSION_STAY:-20}
+mode=package target='' stay=${TOHRU_SESSION_STAY:-20} attach='' pointer_bin=''
 while (($#)); do
     case $1 in
         --appimage) mode=appimage; target=$(readlink -f -- "$2"); shift ;;
         --tree) mode=tree; target=$(readlink -f -- "$2"); shift ;;
+        --attach) attach=$2; shift ;;
+        --pointer) pointer_bin=$(readlink -f -- "$2"); shift ;;
         --stay) stay=$2; shift ;;
         *) printf 'unknown argument %s\n' "$1" >&2; exit 2 ;;
     esac
@@ -29,7 +34,7 @@ mkdir -p -- "$out"
 out=$(cd -- "$out" && pwd)
 
 if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} && -z ${TOHRU_SESSION_INNER:-} ]]; then
-    TOHRU_SESSION_INNER=1 exec dbus-run-session -- "$0" "$out" ${target:+"--$mode"} ${target:+"$target"} --stay "$stay"
+    TOHRU_SESSION_INNER=1 exec dbus-run-session -- "$0" "${args[@]}"
 fi
 
 width=1280 height=720
@@ -41,9 +46,13 @@ pass() { log "PASS: $*"; }
 fail() { log "FAIL: $*"; failed=1; }
 
 work=$(mktemp -d)
-export XDG_RUNTIME_DIR=$work/run HOME=$work/home XDG_CONFIG_HOME=$work/home/.config
-mkdir -p "$XDG_RUNTIME_DIR" "$HOME"
-chmod 700 "$XDG_RUNTIME_DIR"
+export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config
+mkdir -p "$HOME"
+if [[ -z $attach ]]; then
+    export XDG_RUNTIME_DIR=$work/run
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null; done
@@ -65,41 +74,51 @@ log "mode $mode, commands from $bin"
 grep -m1 PRETTY_NAME /etc/os-release | tee -a "$summary"
 tohru --version | tee -a "$summary"
 
-# Compositor: headless wlroots, CPU renderer, no real input devices.
-cat > "$work/sway.conf" <<CONF
+if [[ -n $attach ]]; then
+    output=$attach
+    [[ -n ${WAYLAND_DISPLAY:-} ]] || { fail "--attach needs WAYLAND_DISPLAY"; exit 1; }
+    pass "attached to $WAYLAND_DISPLAY, capturing $output"
+else
+    output=HEADLESS-1
+    # Compositor: headless wlroots, CPU renderer, no real input devices.
+    cat > "$work/sway.conf" <<CONF
 output HEADLESS-1 mode ${width}x${height}@60Hz scale 1 bg #30232b solid_color
 default_border none
 seat seat0 hide_cursor 0
 CONF
-WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-    sway -c "$work/sway.conf" > "$out/sway.log" 2>&1 &
-pids+=($!)
-for _ in $(seq 100); do
-    socket=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2>/dev/null | head -n1)
-    display=
-    for candidate in "$XDG_RUNTIME_DIR"/wayland-*; do
-        [[ -S $candidate ]] && { display=${candidate##*/}; break; }
+    WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+        sway -c "$work/sway.conf" > "$out/sway.log" 2>&1 &
+    pids+=($!)
+    for _ in $(seq 100); do
+        socket=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2>/dev/null | head -n1)
+        display=
+        for candidate in "$XDG_RUNTIME_DIR"/wayland-*; do
+            [[ -S $candidate ]] && { display=${candidate##*/}; break; }
+        done
+        [[ -n $socket && -n $display ]] && break
+        sleep 0.1
     done
-    [[ -n $socket && -n $display ]] && break
-    sleep 0.1
-done
-[[ -n ${display:-} ]] || { fail "sway starts"; tail -20 "$out/sway.log"; exit 1; }
-export SWAYSOCK=$socket WAYLAND_DISPLAY=$display XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
-pass "headless sway on $display"
+    [[ -n ${display:-} ]] || { fail "sway starts"; tail -20 "$out/sway.log"; exit 1; }
+    export SWAYSOCK=$socket WAYLAND_DISPLAY=$display XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
+    pass "headless sway on $display"
+fi
 
 # Input devices exist before any client binds the seat.
-wayland-scanner client-header "$repo/tests/bar/virtual-pointer.xml" "$work/virtual-pointer.h"
-wayland-scanner private-code "$repo/tests/bar/virtual-pointer.xml" "$work/virtual-pointer.c"
-cc -std=c11 -O1 -I"$work" -o "$work/pointer" "$here/pointer.c" "$work/virtual-pointer.c" -lwayland-client \
-    2>"$out/pointer-build.log"
-coproc POINTER { "$work/pointer" "$width" "$height"; }
+if [[ -z $pointer_bin ]]; then
+    pointer_bin=$work/pointer
+    wayland-scanner client-header "$repo/tests/bar/virtual-pointer.xml" "$work/virtual-pointer.h"
+    wayland-scanner private-code "$repo/tests/bar/virtual-pointer.xml" "$work/virtual-pointer.c"
+    cc -std=c11 -O1 -I"$work" -o "$pointer_bin" "$here/pointer.c" "$work/virtual-pointer.c" -lwayland-client \
+        2>"$out/pointer-build.log"
+fi
+coproc POINTER { "$pointer_bin" "$width" "$height"; }
 pids+=("$POINTER_PID")
 read -r -t 10 ready <&"${POINTER[0]}" && [[ $ready == ready ]] && pass "virtual pointer" || fail "virtual pointer"
 wtype -s 2000000000 -k Shift_L & # a virtual keyboard that stays for the run
 pids+=($!)
 pointer() { printf '%s %s %s\n' "$1" "$2" "$3" >&"${POINTER[1]}"; read -r -t 5 _ <&"${POINTER[0]}"; }
 
-shot() { grim -o HEADLESS-1 "$out/$1.png"; grim -t ppm -o HEADLESS-1 "$work/$1.ppm"; }
+shot() { grim -o "$output" "$out/$1.png"; grim -t ppm -o "$output" "$work/$1.ppm"; }
 # Bytes that differ between two same-size PPM captures.
 differs() {
     local count
@@ -117,7 +136,7 @@ say() { "$pleamar" --say "$1" "$2" 2>/dev/null; }
 answers() { local reply; reply=$(say "$1" "$2") && [[ -n $reply && $reply != \?* ]]; }
 
 shot 00-empty
-wf-recorder -o HEADLESS-1 -c libx264 -p preset=ultrafast -p crf=30 -r 15 -f "$out/session.mp4" \
+wf-recorder -o "$output" -c libx264 -p preset=ultrafast -p crf=30 -r 15 -f "$out/session.mp4" \
     > "$out/wf-recorder.log" 2>&1 &
 recorder=$!
 pids+=("$recorder")

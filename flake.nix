@@ -39,6 +39,13 @@
         } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
           # Boots the pinned Linux 7.3 under QEMU and runs the binfmt tarball as a non-Nix host would.
           tohru-binfmt-vm-test = pkgs.callPackage ./nix/binfmt/vm-test.nix { binfmtTarball = portable.binfmtTarball; };
+          # Hyprland 0.57.2 with the plugin loaded on a virtio-gpu render node; $out/session holds the recording and status.
+          tohru-hyprland-session = import ./nix/tests/hyprland-session.nix {
+            inherit pkgs;
+            tohru = tohru.override { withVoice = false; };
+            hyprland = (import hyprland-nixpkgs { inherit system; }).hyprland;
+            plugin = (import hyprland-nixpkgs { inherit system; }).callPackage ./hyprland/package.nix { };
+          };
         } // nixpkgs.lib.optionalAttrs (builtins.pathExists ./hyprland/package.nix) {
           # This package must use the exact reviewed candidate compositor headers.
           tohru-hyprland = (import hyprland-nixpkgs { inherit system; }).callPackage ./hyprland/package.nix { };
