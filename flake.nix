@@ -18,6 +18,7 @@
         let
           pkgs = import nixpkgs { inherit system; };
           tohru = pkgs.callPackage ./nix/default.nix { };
+          portable = pkgs.callPackage ./nix/portable.nix { tohru = tohru.override { withVoice = false; }; };
         in {
           default = tohru;
           inherit tohru;
@@ -30,8 +31,14 @@
             });
           });
           tohru-voice-native = pkgs.callPackage ./nix/voice-native.nix { };
+          tohru-appimage = portable.appimage;
+          tohru-binfmt-tarball = portable.binfmtTarball;
+          tohru-binfmt-handler = portable.binfmtHandler;
           tohru-youtube-extension = pkgs.callPackage ./nix/youtube-extension.nix { };
           tohru-youtube-native = pkgs.callPackage ./nix/youtube-native.nix { desktop = tohru.desktop; };
+        } // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # Boots the pinned Linux 7.3 under QEMU and runs the binfmt tarball as a non-Nix host would.
+          tohru-binfmt-vm-test = pkgs.callPackage ./nix/binfmt/vm-test.nix { binfmtTarball = portable.binfmtTarball; };
         } // nixpkgs.lib.optionalAttrs (builtins.pathExists ./hyprland/package.nix) {
           # This package must use the exact reviewed candidate compositor headers.
           tohru-hyprland = (import hyprland-nixpkgs { inherit system; }).callPackage ./hyprland/package.nix { };

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Tohru
+Comment=Glassy Wayland desktop shell
+Exec=tohru-run
+Icon=tohru
+Categories=System;
+Terminal=false
+NoDisplay=true

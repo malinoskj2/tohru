@@ -1,0 +1,28 @@
+#!/bin/sh
+# Tohru.AppImage                 start the bar (tohru-run)
+# Tohru.AppImage tohru-NAME ...  run one of the bundled commands, such as tohru-launcher-run
+# Tohru.AppImage ARGS...         run the tohru CLI: --version, doctor, session-units, panel ...
+here=${APPDIR:-$(cd -- "$(dirname -- "$0")" && pwd -P)}
+bin=$here/bin
+PATH=$bin:$PATH
+export PATH
+bundled=$(cat "$here/lib/glibc-version" 2>/dev/null || true)
+host=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed 's/^glibc //')
+if [ -n "$bundled" ] && [ -n "$host" ] &&
+    [ "$(printf '%s\n%s\n' "$bundled" "$host" | sort -V | tail -n 1)" != "$bundled" ]; then
+    printf 'Tohru: this system has glibc %s, newer than the bundled %s; GPU drivers built for it may not load.\n' "$host" "$bundled" >&2
+fi
+command=${ARGV0##*/}
+case $command in
+    tohru-*) exec "$bin/$command" "$@" ;;
+esac
+case ${1:-} in
+    '') exec "$bin/tohru-run" ;;
+    tohru-*)
+        command=$1
+        shift
+        [ -x "$bin/$command" ] || { printf 'Tohru: no bundled command %s\n' "$command" >&2; exit 2; }
+        exec "$bin/$command" "$@"
+        ;;
+    *) exec "$bin/tohru" "$@" ;;
+esac
