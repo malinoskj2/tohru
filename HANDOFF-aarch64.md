@@ -1,3 +1,6 @@
+> Maintainer to-do list, not user documentation. For what runs where today, see
+> [docs/install.md](docs/install.md).
+
 # aarch64: what is left
 
 Delete this file once these are done.

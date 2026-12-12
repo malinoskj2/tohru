@@ -39,13 +39,23 @@ The binary needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or late
 
 With `tohru/bin` on `PATH` the scripts find `pleamar` there, so continue at [Run it](#run-it) without its `TOHRU_RUNTIME` line. The release has no Hyprland plugin: the plugin loads only into the exact Hyprland build it was compiled against, so build it for yours as described under [Hyprland plugin](#hyprland-plugin).
 
-## Build the runtime
+## Build from source
 
 From the repository root:
 
 ```sh
+./build.sh
+```
+
+`build.sh` checks the build tools and development files, prepares the runtime source if `.tmp/pleamar-runtime` does not exist, builds the patched `pleamar` and the native helpers in `desktop/` (`tohru-wallpaper`, `tohru-idle`, `tohru-portability` behind `tohru doctor` and `tohru session-units`, and the rest), and links `bin/pleamar` to the runtime. Every script in `bin/` then finds both without any environment variables. `./build.sh --reprepare` deletes and prepares the runtime source again. `./build.sh install --destdir DIR --prefix /usr` copies the built tree into `DIR/usr/lib/tohru`, with links to its commands in `DIR/usr/bin`; the Debian and Arch packages are made that way.
+
+The steps it runs are:
+
+```sh
 ./runtime/pleamar/prepare.sh
 cargo build --release --locked --manifest-path .tmp/pleamar-runtime/Cargo.toml --bin pleamar
+cargo build --release --locked --manifest-path desktop/Cargo.toml
+ln -sfn ../.tmp/pleamar-runtime/target/release/pleamar bin/pleamar
 ```
 
 `prepare.sh` downloads the Pleamar archive named in `runtime/pleamar/pin.json` (revision `e71fcd41112805d5dd50cafaf8fb204b27f453a1`), checks its SHA-256 against the pin, applies every patch in `runtime/pleamar/patches/` in name order, copies in the `tohru-shell` library and the Luau bindings, and replaces the lock file. It writes to `.tmp/pleamar-runtime` unless you pass another destination as its only argument, and refuses to overwrite an existing one. Delete the old destination to prepare again.
@@ -65,11 +75,11 @@ Check that a scene parses:
 
 ## Run it
 
-Every script in `bin/` uses `TOHRU_RUNTIME` as the Pleamar binary, falling back to `pleamar` on `PATH`. Each wrapper finds the scenes relative to its own location, so run the scripts from the checkout. Add `bin/` to `PATH` rather than symlinking the scripts elsewhere.
+Every script in `bin/` uses `TOHRU_RUNTIME` as the Pleamar binary when it is set, then a `pleamar` beside the scripts (as `./build.sh` and a release leave it), then `pleamar` on `PATH`. Each wrapper finds the scenes relative to its own location, so run the scripts from the checkout. Add `bin/` to `PATH` rather than symlinking the scripts elsewhere.
 
 ```sh
-export TOHRU_RUNTIME="$PWD/.tmp/pleamar-runtime/target/release/pleamar"
 export PATH="$PWD/bin:$PATH"
+tohru doctor                 # what works and what is missing
 
 tohru-run &                  # bar, popups, OSD, corners
 tohru-session-run &          # session menu

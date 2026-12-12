@@ -30,6 +30,8 @@ Tohru (透, "clear, passing through") is a bar, its popups and the rest of a des
 
 ## Quickstart
 
+**Supported: Wayland only**, on a compositor with layer-shell (Hyprland, Sway, labwc, Wayfire, river, niri). Nix is the first-class route. [docs/install.md](docs/install.md) also covers the Debian and Ubuntu `.deb`, the Arch package, the AppImage and the Linux 7.3+ BPF binfmt tarball. The optional Hyprland plugin is pinned to Hyprland 0.57.2 and ships only through Nix.
+
 ### With Nix and Home Manager
 
 Try the bar without installing anything:
@@ -96,14 +98,14 @@ You need Rust 1.90 or newer, a C and C++ compiler, `pkg-config`, the development
 
 ```sh
 git clone https://github.com/malinoskj2/tohru && cd tohru
-./runtime/pleamar/prepare.sh
-cargo build --release --locked --manifest-path .tmp/pleamar-runtime/Cargo.toml --bin pleamar
+./build.sh                    # the patched runtime and the native helpers in desktop/
 
-export TOHRU_RUNTIME="$PWD/.tmp/pleamar-runtime/target/release/pleamar"
-./bin/tohru-run &
-./bin/tohru-session-run &
-./bin/tohru-launcher-run &
-./bin/tohru-notifications-run &   # only if no other notification daemon runs
+export PATH="$PWD/bin:$PATH"
+tohru doctor
+tohru-run &
+tohru-session-run &
+tohru-launcher-run &
+tohru-notifications-run &   # only if no other notification daemon runs
 ```
 
 [docs/manual-install.md](docs/manual-install.md) covers each step, keeping the processes running, and putting `tohru` on your `PATH`.
@@ -121,7 +123,7 @@ export TOHRU_RUNTIME="$PWD/.tmp/pleamar-runtime/target/release/pleamar"
 - The Hyprland plugin registers its animation leaves only once it is loaded, which at startup is after your configuration runs. Set them as shown in `hyprland/examples/effects.lua`. Its unload and damage checks have not been done.
 - The native test suites run on a private headless Sway, not Hyprland, and check behaviour rather than looks or performance. They last passed on 2026-11-11. In the bar suite's `--services-only` mode the closing `quit` once took longer than its 10 s limit.
 - Optional standalone wallpaper and swayidle ownership are available. Layer-shell and systemd/logind are required; workspace/window capabilities depend on the compositor. See [standalone setup](docs/standalone.md). There is no screenshot tool.
-- Built for x86_64-linux and aarch64-linux. aarch64 has only been cross-compiled, with its unit tests run under qemu-user; it has not run on ARM hardware. Only tested with an NVIDIA GPU. The high-VRAM voice profile needs CUDA; without it the voice service stays on the CPU profile. Non-NixOS distributions are untested.
+- Built for x86_64-linux and aarch64-linux. aarch64 has only been cross-compiled, with its unit tests run under qemu-user; it has not run on ARM hardware. Only tested with an NVIDIA GPU. The high-VRAM voice profile needs CUDA; without it the voice service stays on the CPU profile. Other distributions are checked only in containers, with a headless Sway session; Tohru has not run on one on real hardware.
 - Tohru needs its own patched Pleamar build. Stock Pleamar will not run the bar.
 
 ## Using it
@@ -155,8 +157,8 @@ Run `tohru help` for the full list, including per-app volume, output/input selec
 
 ## Documentation
 
+- [docs/install.md](docs/install.md): every install route (Nix, .deb, Arch, AppImage, BPF binfmt tarball, source) and the GPU driver requirement.
 - [docs/standalone.md](docs/standalone.md): capability matrix, user services, wallpaper/idle, fonts, shortcuts, voice, AEC, greetd and doctor.
-
 - [docs/nix.md](docs/nix.md): flake outputs, Home Manager options, the Hyprland plugin, pinning.
 - [docs/manual-install.md](docs/manual-install.md): building and running without Nix.
 - [docs/configuration.md](docs/configuration.md): the config file, its keys, and how Nix-managed values and runtime edits combine.

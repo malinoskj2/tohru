@@ -44,12 +44,13 @@ outputs.
 
 ## Dependencies and layout
 
-Required: the **matching patched runtime**, Bash, Python **3.11+** (including
-tomllib), coreutils (`timeout`, `sha256sum`), util-linux (`setsid`, `flock`), systemd
-user manager, logind and D-Bus. The runtime additionally needs the libraries listed
-in [manual-install.md](manual-install.md): libxkbcommon, PAM, Wayland, EGL and a
-Vulkan driver. Python 3.10 from stock Ubuntu 22.04 alone is insufficient for the
-standalone helpers, even though its glibc can run the release binary.
+Required: the **matching patched runtime**, Bash, coreutils (`timeout`,
+`sha256sum`), util-linux (`setsid`, `flock`), systemd user manager, logind and
+D-Bus. The runtime additionally needs the libraries listed in
+[manual-install.md](manual-install.md): libxkbcommon, PAM, Wayland, EGL and a
+Vulkan driver. The helpers (`doctor`, `session-units`, wallpaper, idle, shortcuts)
+are native programs and need no Python. Python 3.11+ is only used by the optional
+high-VRAM voice profile's worker.
 
 Feature dependencies: `wayland-info` (wayland-utils) for doctor/wallpaper output
 queries; mpvpaper for wallpaper ownership; FFmpeg/ffprobe, jq, findutils and
@@ -442,7 +443,7 @@ notifications/polkit risks, client executables, wallpaper, PAM, fonts,
 audio/network/Bluetooth, voice paths/dependencies, AEC and shortcut ownership.
 Installed files, configured paths, loaded modules/nodes and selection remain
 different states; neither acoustic success nor real compositor/PAM safety is
-claimed by static checks. See [portability-verification.md](portability-verification.md)
+claimed by static checks. See [portability-verification.md](../internal/portability-verification.md)
 for this branch's actual checks and outstanding resource/live-session gates.
 
 Doctor automation contract (JSON `summary.exit_code` matches the process exit):

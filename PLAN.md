@@ -1,3 +1,7 @@
+> Historical research note from before Tohru existed (it chose the j2bar
+> successor). Nothing here describes how Tohru is built or installed today; see
+> [README.md](README.md) and [docs/install.md](docs/install.md).
+
 # Migration options for j2bar
 
 Research date: 7 November 2026. This is a migration proposal based on local code, Nix configuration, upstream source and documentation. No candidate has been benchmarked or substituted into the running desktop. Effort estimates below are planning allowances, not measured delivery times.
@@ -20,7 +24,7 @@ The migration target is the current desktop, not simply a row of status modules.
 
 The workspace design reference explicitly specifies a fixed 1/240-second simulation and stopping at rest. Its prose is not permission to substitute a generic easing curve. Match the running implementation and use [the design reference](../j2bar/docs/design/workspace-indicator/README.md) to resolve motion details; its illustrative mock-bar dimensions differ from today's README.
 
-I also inspected `/home/jesse/nix`. The current checkout imports j2bar through `hosts/common/optional/j2bar.nix`, binds its commands in `users/jesse/hyprland-desktop/hyprland/hyprland.lua`, and loads its compositor plugin from `look.lua`. It declares Hyprland 0.56.2. The Nix module says the bar is launched manually from a local build and leaves settings in the user configuration. Therefore a migration must inventory the actual running binary and live configuration before implementation; this checkout alone is not the complete runtime state.
+I also inspected the owner's NixOS configuration. The current checkout imports j2bar through `hosts/common/optional/j2bar.nix`, binds its commands in `users/jesse/hyprland-desktop/hyprland/hyprland.lua`, and loads its compositor plugin from `look.lua`. It declares Hyprland 0.56.2. The Nix module says the bar is launched manually from a local build and leaves settings in the user configuration. Therefore a migration must inventory the actual running binary and live configuration before implementation; this checkout alone is not the complete runtime state.
 
 ## Comparison
 
