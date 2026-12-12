@@ -1,8 +1,8 @@
 diff --git a/src/render.rs b/src/render.rs
-index 55714e6..c839696 100644
+index 7030477..f19e3eb 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -4297,8 +4297,10 @@ pub fn run(
+@@ -4300,8 +4300,10 @@ pub fn run(
                      Trigger::Key(t) => keys_here(k) && keys.iter().any(|x| x == t),
                      Trigger::KeyUp(t) => keys_here(k) && keys_up.iter().any(|x| x == t),
                      Trigger::Submit(t) => submitted.contains(&(t.0 as usize)),

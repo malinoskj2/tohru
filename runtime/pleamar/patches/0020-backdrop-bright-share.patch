@@ -227,10 +227,10 @@ index e650f62..1fd9237 100644
  /// shared memory: one pixel in nine, no colour off by more than three levels; or the same but where the
  /// scene painted itself (`ours`), when that leaves more than half to tell by (#125). The card counts and
 diff --git a/src/render.rs b/src/render.rs
-index 6ce1cf2..1953711 100644
+index 88c466d..24ac239 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -5408,6 +5408,8 @@ pub fn run(
+@@ -5411,6 +5411,8 @@ pub fn run(
          // What each popup wants now: open (and where) or not. One out of another (`parent:`)
          // only while that one is open; the parent is always written above it.
          let mut wants_all: Vec<Option<[i32; 4]>> = Vec::with_capacity(scene.popups.len());
@@ -239,7 +239,7 @@ index 6ce1cf2..1953711 100644
          for em in scene.popups.iter() {
              let c = Ctx { props: &props, facts: &facts, seen: None };
              let parent_open = em.parent.is_none_or(|p| wants_all.get(p).is_some_and(Option::is_some));
-@@ -5441,6 +5443,10 @@ pub fn run(
+@@ -5444,6 +5446,10 @@ pub fn run(
                      }
                  }
                  crate::platform::popup(k, Some((g, em.origin)));
@@ -250,7 +250,7 @@ index 6ce1cf2..1953711 100644
                  popups[k] = Some(g);
              }
              if let Some(g) = popups[k] {
-@@ -6377,6 +6383,15 @@ pub fn run(
+@@ -6380,6 +6386,15 @@ pub fn run(
                  }
              }
              l.wants_lens = !with_lens.is_empty() || !read.is_empty();
@@ -266,7 +266,7 @@ index 6ce1cf2..1953711 100644
              if crate::gpu::timing_enabled() {
                  glass_regions_said(l.id, &with_lens, &read, l.view.size);
              }
-@@ -6789,6 +6804,14 @@ pub fn run(
+@@ -6792,6 +6807,14 @@ pub fn run(
          last_presented = crate::clock::now();
          let mut painted = 0;
          let mut up_to_date = 0;
@@ -281,7 +281,7 @@ index 6ce1cf2..1953711 100644
          let mut waiting_for_screen = false;
          // If the one that sets the pace does not paint this time, there is no notice to wait for:
          // the clock sets the next round.
-@@ -6969,6 +6992,16 @@ pub fn run(
+@@ -6972,6 +6995,16 @@ pub fn run(
              // A nudge says the whole sheet changed: presented with nothing changed, the compositor has nothing to paint
              // again, so it does not paint the monitor, and the capture the nudge is for is never answered (#118).
              let was_painted = g.paint(l, &draw, &uniforms, asks || others || fifo, (knows_where && l.painted == Some(where_) && !nudge).then(|| with_owed.as_deref().unwrap_or(&changed[..])));
@@ -298,7 +298,7 @@ index 6ce1cf2..1953711 100644
              if was_painted {
                  l.rate_last = Some(crate::clock::now());
                  // What the scene painted itself (not what a capture taken in owed): where the next capture may
-@@ -7497,6 +7530,7 @@ pub fn run(
+@@ -7500,6 +7533,7 @@ pub fn run(
              && !blocked
              && !region_changes
              && !measure_changed

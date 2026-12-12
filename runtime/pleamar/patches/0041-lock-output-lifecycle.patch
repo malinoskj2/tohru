@@ -1,5 +1,5 @@
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index f5b8ed0..0959f69 100644
+index bff5af4..64e3d78 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
 @@ -1650,6 +1650,12 @@ impl Dispatch2<WpFractionalScaleV1, State> for ScaleFor {
@@ -60,7 +60,7 @@ index f5b8ed0..0959f69 100644
      }
  }
  
-@@ -3009,10 +3019,18 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
+@@ -3012,10 +3022,18 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
          let _ = self.to_render.send(ToRender::LockScreen(true));
      }
      /// It didn't grant it —there's already another locker—, or it has ended it.
@@ -82,10 +82,10 @@ index f5b8ed0..0959f69 100644
      fn configure(
          &mut self,
 diff --git a/src/render.rs b/src/render.rs
-index b2bf07d..94b90aa 100644
+index df5cfde..c9266a0 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1688,9 +1688,13 @@ pub fn run(
+@@ -1691,9 +1691,22 @@ pub fn run(
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }
@@ -99,6 +99,15 @@ index b2bf07d..94b90aa 100644
 +                    {
 +                        l.view = view;
 +                        g.reconfigure(l, size);
++                        // The face's name measures the largest copy, as when it arrived: a
++                        // monitor that grew while locked would show a band past the old size.
++                        let surface = l.view.surface;
++                        if let Some((w, h)) = scene.surfaces.get(surface).and_then(|s| s.size_props) {
++                            let measures = sheets.iter().filter(|l| l.view.surface == surface && l.view.popup.is_none()).fold((0.0f32, 0.0f32), |(w, h), l| (w.max(l.view.size.0), h.max(l.view.size.1)));
++                            for (p, v) in [(w, measures.0), (h, measures.1)] {
++                                props[p.0 as usize] = Animated { x: v, v: 0.0, target: v, spring: props[p.0 as usize].spring };
++                            }
++                        }
                      }
                  }
                  ToRender::PopupClosed(k) => {

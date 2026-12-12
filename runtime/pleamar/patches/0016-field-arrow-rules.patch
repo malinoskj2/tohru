@@ -1,8 +1,8 @@
 diff --git a/src/render.rs b/src/render.rs
-index 70ba2b2..ac0b960 100644
+index d720256..dfd7d68 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -2982,7 +2982,12 @@ pub fn run(
+@@ -2985,7 +2985,12 @@ pub fn run(
              // shortcut— goes on to the rules and to the logic. Only a field that is
              // drawn now: a hidden one (a search that is closed) takes nothing, or
              // in a window manager no window could be typed into.

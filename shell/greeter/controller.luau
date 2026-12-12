@@ -245,6 +245,10 @@ return function(styled)
     on("submit:password", function()
         if fact.unlocking then return end
         fact.typed = before
+        -- The password field keeps focus under an info prompt, so its guarded submit swallows Return.
+        if fact.prompt_info and not fact.checking and tohru_greeter and type(tohru_greeter.submit_visible) == "function" then
+            pcall(tohru_greeter.submit_visible, nil)
+        end
     end)
 
     on("submit:visible_answer", function(value)

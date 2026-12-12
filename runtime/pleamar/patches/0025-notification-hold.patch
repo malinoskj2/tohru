@@ -30,7 +30,7 @@ index 1356735..a41465e 100644
  
  The model only gets the fields it declares; the rest of each record is left
 diff --git a/src/platform/notifications.rs b/src/platform/notifications.rs
-index 3265110..bf43a35 100644
+index 3265110..1ca39e0 100644
 --- a/src/platform/notifications.rs
 +++ b/src/platform/notifications.rs
 @@ -7,13 +7,16 @@
@@ -91,7 +91,7 @@ index 3265110..bf43a35 100644
          let text = |s: &str| SysValue::Text(s.to_owned());
          SysValue::List(all.iter().rev().map(|a| SysValue::Map(vec![
              ("id".into(), SysValue::Num(a.id as f64)),
-@@ -127,6 +156,8 @@ impl Hub {
+@@ -127,11 +156,29 @@ impl Hub {
              ("urgency".into(), SysValue::Num(a.urgency as f64)),
              ("time".into(), SysValue::Num(a.time as f64)),
              ("desktop".into(), text(&a.desktop)),
@@ -100,7 +100,28 @@ index 3265110..bf43a35 100644
              ("actions".into(), SysValue::List(a.actions.iter().map(|(k, l)| SysValue::Map(vec![("key".into(), text(k)), ("label".into(), text(l))])).collect())),
          ])).collect())
      }
-@@ -212,14 +243,15 @@ impl Server {
+ }
+ 
++/// What a list says, but for how long each one has left: that changes at every look,
++/// and a countdown running is not news (the logic carries it on from the last report).
++fn fingerprint(list: &SysValue) -> String {
++    match list {
++        SysValue::List(all) => all
++            .iter()
++            .map(|a| match a {
++                SysValue::Map(fields) => format!("{:?}", fields.iter().filter(|(k, _)| k != "left").collect::<Vec<_>>()),
++                other => format!("{other:?}"),
++            })
++            .collect::<Vec<_>>()
++            .join("\n"),
++        other => format!("{other:?}"),
++    }
++}
++
+ /// We say we do not understand markup, but some send it anyway. The tray's
+ /// tooltips are read with it too.
+ pub(super) fn strip_markup(s: &str) -> String {
+@@ -212,14 +259,15 @@ impl Server {
              e.next += 1;
              e.next
          };
@@ -119,7 +140,7 @@ index 3265110..bf43a35 100644
          e.notifications.push(Notification {
              id,
              app: app_name.to_owned(),
-@@ -232,7 +264,9 @@ impl Server {
+@@ -232,7 +280,9 @@ impl Server {
              desktop: hint("desktop-entry").map(|d| d.trim_end_matches(".desktop").to_owned()).unwrap_or_default(),
              // They come in pairs: key, label.
              actions: actions.chunks(2).filter(|p| p.len() == 2).map(|p| (p[0].clone(), p[1].clone())).collect(),
@@ -129,7 +150,16 @@ index 3265110..bf43a35 100644
          });
          drop(e);
          self.0.send(Event::Change);
-@@ -353,6 +387,7 @@ fn serve() -> bool {
+@@ -303,7 +353,7 @@ fn serve() -> bool {
+         let last = std::cell::RefCell::new((String::new(), String::new()));
+         let dispatch = |_: SysValue| {
+             let (now, past) = (hub.report(), hub.history());
+-            let fingerprints = (format!("{now:?}"), format!("{past:?}"));
++            let fingerprints = (fingerprint(&now), fingerprint(&past));
+             let mut last = last.borrow_mut();
+             if last.0 != fingerprints.0 {
+                 if let Some(f) = LISTENER.lock().unwrap().as_ref() {
+@@ -353,6 +403,7 @@ fn serve() -> bool {
  }
  
  /// `notifications.dismiss(id)`, `notifications.invoke(id, "default")`, `notifications.clear()`,
@@ -137,7 +167,7 @@ index 3265110..bf43a35 100644
  /// and `notifications.keep(true)`: so they do not expire on their own, which is what a notification center wants.
  pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
      let hub = HUB.get().ok_or("the notifications service is not running: sys.watch(\"notifications\", …) is missing")?;
-@@ -370,7 +405,18 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -370,7 +421,18 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
              e.keep = *yes;
              if *yes {
                  // And the ones that were already counting down stop counting.
@@ -157,7 +187,7 @@ index 3265110..bf43a35 100644
              }
          }
          // The history: one out, or all of it.
-@@ -384,7 +430,7 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -384,7 +446,7 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
              let ids: Vec<u32> = hub.state.lock().unwrap().notifications.iter().map(|a| a.id).collect();
              ids.into_iter().for_each(|id| { hub.close(id, 2); });
          }
@@ -166,12 +196,12 @@ index 3265110..bf43a35 100644
      }
      hub.send(Event::Change);
      Ok(())
-@@ -392,7 +438,55 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
+@@ -392,7 +454,65 @@ pub fn command(what: &str, args: &[SysValue]) -> Result<(), String> {
  
  #[cfg(test)]
  mod tests {
 -    use super::strip_markup;
-+    use super::{strip_markup, Notification};
++    use super::{fingerprint, strip_markup, Notification, SysValue};
 +    use std::time::{Duration, Instant};
 +
 +    fn counting(now: Instant, ms: u64) -> Notification {
@@ -219,6 +249,16 @@ index 3265110..bf43a35 100644
 +        a.hold(true, now);
 +        a.hold(false, now);
 +        assert_eq!((a.expires, a.held, a.left(now)), (None, None, Duration::ZERO));
++    }
++
++    #[test]
++    fn tohru_a_countdown_running_is_not_news() {
++        let now = Instant::now();
++        let a = counting(now, 6000);
++        let list = |at: Instant| SysValue::List(vec![SysValue::Map(vec![("id".into(), SysValue::Num(1.0)), ("left".into(), SysValue::Num(a.left(at).as_millis() as f64))])]);
++        assert_eq!(fingerprint(&list(now)), fingerprint(&list(now + Duration::from_millis(1500))));
++        let other = SysValue::List(vec![SysValue::Map(vec![("id".into(), SysValue::Num(2.0)), ("left".into(), SysValue::Num(6000.0))])]);
++        assert_ne!(fingerprint(&list(now)), fingerprint(&other));
 +    }
  
      #[test]

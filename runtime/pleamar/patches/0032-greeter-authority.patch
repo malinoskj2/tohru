@@ -88,10 +88,10 @@ index 87d32f3..099ff39 100644
                          continue;
                      }
 diff --git a/src/render.rs b/src/render.rs
-index 3f0a466..163ed15 100644
+index 0dd4d48..e4bf43d 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -1553,8 +1553,8 @@ pub fn run(
+@@ -1556,8 +1556,8 @@ pub fn run(
                          println!("render · surface {} on {} · {}×{} · scale {} · {:.0} Hz{which}", n.id, n.name, n.size.0, n.size.1, n.scale, n.mhz as f32 / 1000.0);
                      }
                      // A film has nobody to read it; a lock screen is not told (`describe`).
@@ -102,7 +102,7 @@ index 3f0a466..163ed15 100644
                          screen_readers.add(n.id, &n.name, &op.to_self);
                      }
                      sheets.push(g.sheet(*n, size));
-@@ -1649,8 +1649,8 @@ pub fn run(
+@@ -1652,8 +1652,8 @@ pub fn run(
                              ed.cursor = value.len();
                              ed.anchor = value.len();
                          }
@@ -113,7 +113,7 @@ index 3f0a466..163ed15 100644
                              crate::tohru_lock::zero(&mut texts[i]);
                          }
                          texts[i] = value;
-@@ -3021,9 +3021,11 @@ pub fn run(
+@@ -3024,9 +3024,11 @@ pub fn run(
                          continue;
                      }
                  }
@@ -127,7 +127,7 @@ index 3f0a466..163ed15 100644
                  if guarded && texts[k].capacity() < 512 {
                      let mut roomy = String::with_capacity(1024);
                      roomy.push_str(&texts[k]);
-@@ -3042,15 +3044,19 @@ pub fn run(
+@@ -3045,15 +3047,19 @@ pub fn run(
                          continue;
                      }
                      KeyOutcome::Submitted if guarded => {
@@ -150,7 +150,7 @@ index 3f0a466..163ed15 100644
                          continue;
                      }
                      KeyOutcome::Submitted => {
-@@ -8108,10 +8114,10 @@ fn word_right(t: &str, b: usize) -> usize {
+@@ -8115,10 +8121,10 @@ fn word_right(t: &str, b: usize) -> usize {
      t.len()
  }
  

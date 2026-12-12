@@ -212,6 +212,14 @@ fn multistep_pam_auth_verdicts_and_power_actions() {
         handlers.key('Return')
         assert(calls.visible[#calls.visible] == '__NIL__')
 
+        -- Return in the focused password field arrives as a guarded empty submit, not a key
+        local answered = #calls.visible
+        handlers['submit:password']()
+        assert(#calls.visible == answered + 1 and calls.visible[#calls.visible] == '__NIL__')
+        fact.prompt_info = false
+        handlers['submit:password']()
+        assert(#calls.visible == answered + 1, 'a password submit outside an info prompt answers nothing')
+
         -- Escape cancels active prompt
         handlers['fact:greeter_auth'](6)
         handlers.key('Escape')

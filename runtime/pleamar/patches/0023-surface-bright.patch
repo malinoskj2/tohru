@@ -117,10 +117,10 @@ index 98c96d1..6c0d468 100644
      ("blur", &["passes", "values", "reach"]),
      ("shape", &["rotate", "stroke", "color", "opacity", "blend", "glass", "lens", "shine", "refraction", "dispersion", "dome", "ripple", "frost", "smoke", "milk", "tint", "vivid", "mirror", "highlight", "active", "show", "cursor", "carries", "carry_icon", "grow", "label", "agent", "role", "value", "checked", "selected", "handle", "yields", "place"]),
 diff --git a/src/render.rs b/src/render.rs
-index 1953711..930bea2 100644
+index 24ac239..ca0cec7 100644
 --- a/src/render.rs
 +++ b/src/render.rs
-@@ -6383,8 +6383,8 @@ pub fn run(
+@@ -6386,8 +6386,8 @@ pub fn run(
                  }
              }
              l.wants_lens = !with_lens.is_empty() || !read.is_empty();
@@ -131,7 +131,7 @@ index 1953711..930bea2 100644
              let scale = l.scale;
              if let Some(lens) = &mut l.lens {
                  lens.bright_area = with_lens.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).filter(|_| tells_bright).map(|b| {
-@@ -6993,7 +6993,7 @@ pub fn run(
+@@ -6996,7 +6996,7 @@ pub fn run(
              // again, so it does not paint the monitor, and the capture the nudge is for is never answered (#118).
              let was_painted = g.paint(l, &draw, &uniforms, asks || others || fifo, (knows_where && l.painted == Some(where_) && !nudge).then(|| with_owed.as_deref().unwrap_or(&changed[..])));
              if let Some(share) = l.lens.as_mut().and_then(|x| x.bright_share.take()) {
@@ -140,7 +140,7 @@ index 1953711..930bea2 100644
                      let h = h.0 as usize;
                      if (facts[h] - share).abs() > 0.001 {
                          facts[h] = share;
-@@ -10786,3 +10786,11 @@ mod double_press_tests {
+@@ -10789,3 +10789,11 @@ mod double_press_tests {
          assert!(carry_starts((100.0, 20.0), (90.0, 30.0)));
      }
  }

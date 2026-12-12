@@ -99,11 +99,7 @@ fn render_tx() -> Option<Sender<ToRender>> {
 
 /// Overwrites a buffer that held a password before it is freed.
 pub fn zero(text: &mut String) {
-    // SAFETY: zero bytes are valid UTF-8.
-    unsafe { text.as_bytes_mut() }
-        .iter_mut()
-        .for_each(|b| unsafe { std::ptr::write_volatile(b, 0) });
-    text.clear();
+    crate::tohru_lock::zero(text);
 }
 
 /// Bullet mask sent to Luau while typing into a secret field.

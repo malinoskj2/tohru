@@ -1,18 +1,21 @@
 diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
-index 03f6542..f5b8ed0 100644
+index 03f6542..bff5af4 100644
 --- a/src/platform/wayland.rs
 +++ b/src/platform/wayland.rs
-@@ -2998,6 +2998,14 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
+@@ -2998,6 +2998,17 @@ impl smithay_client_toolkit::session_lock::SessionLockHandler for State {
      fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: smithay_client_toolkit::session_lock::SessionLock) {
          println!("lock   · the session is locked");
          crate::tohru_lock::held();
 +        // READY is sent only after ext-session-lock confirms ownership. systemctl start
 +        // may now complete; merely accepting a lock request never sends readiness.
++        // Off the Wayland thread: waiting on them here held keys back for up to five seconds.
 +        if crate::tohru_lock::locker() {
-+            let _ = std::process::Command::new("timeout").args(["3", "tohru-session-action", "confirmed"]).status();
-+            if std::env::var_os("NOTIFY_SOCKET").is_some() {
-+                let _ = std::process::Command::new("timeout").args(["2", "systemd-notify", "--ready"]).status();
-+            }
++            let _ = std::thread::Builder::new().name("lock-ready".into()).spawn(|| {
++                let _ = std::process::Command::new("timeout").args(["3", "tohru-session-action", "confirmed"]).status();
++                if std::env::var_os("NOTIFY_SOCKET").is_some() {
++                    let _ = std::process::Command::new("timeout").args(["2", "systemd-notify", "--ready"]).status();
++                }
++            });
 +        }
          let _ = self.to_render.send(ToRender::LockScreen(true));
      }

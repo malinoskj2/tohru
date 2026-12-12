@@ -3,6 +3,26 @@ reload its scene, and is not registered with the accessibility bridge
 (upstream 313d8cc), so nothing on the accessibility bus can read the lock tree
 or press its zones.
 
+diff --git a/src/gpu.rs b/src/gpu.rs
+index d6f88bb..4bdca8b 100644
+--- a/src/gpu.rs
++++ b/src/gpu.rs
+@@ -2646,6 +2646,7 @@ impl DrawList {
+                 views: self.views.clone(),
+                 window_tex: self.window_tex.clone(),
+             });
++            crate::tohru_lock::zero_copies(&mut self.copy_texts);
+             self.copy_texts.clear();
+             self.copy_texts.extend_from_slice(texts);
+         }
+@@ -2812,6 +2813,7 @@ impl DrawList {
+         if same_key {
+             for (t, (was, now)) in self.copy_texts.iter_mut().zip(texts).enumerate() {
+                 if was != now {
++                    crate::tohru_lock::zero_copies(std::slice::from_mut(was));
+                     was.clone_from(now);
+                     for &k in self.text_stretches.get(t).map_or(&[][..], Vec::as_slice) {
+                         self.kept[k as usize] = None;
 diff --git a/src/lib.rs b/src/lib.rs
 index f5b1874..b0bf883 100644
 --- a/src/lib.rs
@@ -124,7 +144,7 @@ index dbcd118..87d32f3 100644
      }
      fn configure(
 diff --git a/src/render.rs b/src/render.rs
-index 930bea2..3f0a466 100644
+index ca0cec7..0dd4d48 100644
 --- a/src/render.rs
 +++ b/src/render.rs
 @@ -631,6 +631,7 @@ pub fn run(
@@ -135,7 +155,7 @@ index 930bea2..3f0a466 100644
      let mut uniforms = [0f32; N_UNIFORMS];
      let mut size = (720.0f32, 224.0f32);
      // If `--record` was asked for, the header is written once.
-@@ -1552,7 +1553,8 @@ pub fn run(
+@@ -1555,7 +1556,8 @@ pub fn run(
                          println!("render · surface {} on {} · {}×{} · scale {} · {:.0} Hz{which}", n.id, n.name, n.size.0, n.size.1, n.scale, n.mhz as f32 / 1000.0);
                      }
                      // A film has nobody to read it; a lock screen is not told (`describe`).
@@ -145,7 +165,7 @@ index 930bea2..3f0a466 100644
                          screen_readers.add(n.id, &n.name, &op.to_self);
                      }
                      sheets.push(g.sheet(*n, size));
-@@ -1647,6 +1649,10 @@ pub fn run(
+@@ -1650,6 +1652,10 @@ pub fn run(
                              ed.cursor = value.len();
                              ed.anchor = value.len();
                          }
@@ -156,7 +176,7 @@ index 930bea2..3f0a466 100644
                          texts[i] = value;
                      }
                      None => eprintln!("render · I don't know the text '{name}'"),
-@@ -1682,6 +1688,10 @@ pub fn run(
+@@ -1685,6 +1691,10 @@ pub fn run(
                      if let Some(k) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                          facts[k] = if held { 1.0 } else { 0.0 };
                      }
@@ -167,7 +187,7 @@ index 930bea2..3f0a466 100644
                  }
                  ToRender::PopupClosed(k) => {
                      // They have clicked outside: first what was painting in it is released, then it.
-@@ -2767,8 +2777,8 @@ pub fn run(
+@@ -2770,8 +2780,8 @@ pub fn run(
              let k = ed.field;
              let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
              last_key = crate::clock::now();
@@ -178,7 +198,7 @@ index 930bea2..3f0a466 100644
              }
          }
          let mut submitted: Vec<usize> = Vec::new();
-@@ -3011,16 +3021,38 @@ pub fn run(
+@@ -3014,16 +3024,38 @@ pub fn run(
                          continue;
                      }
                  }
@@ -218,7 +238,7 @@ index 930bea2..3f0a466 100644
                      KeyOutcome::Submitted => {
                          // The key that sends is still a key the logic hears go down —once, and
                          // up when let go—, before the submit: `held("Return")` is true at the
-@@ -5354,7 +5386,11 @@ pub fn run(
+@@ -5357,7 +5389,11 @@ pub fn run(
          // The lock ones are not put up: they are engaged when their `open:` becomes
          // true and removed when it stops being so. When removing them, first what was
          // being painted on them is released and then them, like a popup.
@@ -231,9 +251,15 @@ index 930bea2..3f0a466 100644
          // The copies of a lock with `screens: each` are asked all together: every monitor gets
          // its own copy's face when the lock is engaged. Only once it is really asked: a scene
          // that starts locked asks before the Wayland side is ready, and it was taken as asked
-@@ -5369,9 +5405,17 @@ pub fn run(
+@@ -5370,11 +5406,22 @@ pub fn run(
+                 (*k, ((s.width, s.height), s.origin, s.screens.clone()))
+             })
              .collect();
-         if !starting.is_empty() && locks.is_empty() && crate::platform::lock_screen(starting.clone()) {
+-        if !starting.is_empty() && locks.is_empty() && crate::platform::lock_screen(starting.clone()) {
++        // A locker that has unlocked is on its way out: a scene still saying `open:` (stuck
++        // past the grace) must not lock again and leave it to ask for the password anew.
++        let done_locking = crate::tohru_lock::locker() && crate::tohru_lock::unlocked();
++        if !starting.is_empty() && locks.is_empty() && !done_locking && crate::platform::lock_screen(starting.clone()) {
              locks.extend(starting.iter().map(|(k, _)| *k));
 +            lock_refusal_said = false;
          }
@@ -249,7 +275,7 @@ index 930bea2..3f0a466 100644
              if !wants && was {
                  locks.retain(|x| *x != k);
                  sheets.retain(|l| !(l.view.surface == k && l.view.popup.is_none()));
-@@ -5384,6 +5428,10 @@ pub fn run(
+@@ -5387,6 +5434,10 @@ pub fn run(
                  if let Some(h) = scene.facts.iter().position(|(n, _)| *n == "lock.held") {
                      facts[h] = 0.0;
                  }
@@ -260,7 +286,7 @@ index 930bea2..3f0a466 100644
              }
          }
          let open = |k: usize| scene.surfaces.get(k).and_then(|s| s.open.as_ref()).is_none_or(|e| e.is_true(Ctx { props: &props, facts: &facts, seen: None }));
-@@ -5801,7 +5849,7 @@ pub fn run(
+@@ -5804,7 +5855,7 @@ pub fn run(
              // The input method is told which field is being written in and where its
              // cursor is on its surface, so that its window opens beside it.
              let ime = editing.as_ref().and_then(|e| {
@@ -269,7 +295,15 @@ index 930bea2..3f0a466 100644
                  let c = f.caret?;
                  let (origin, z) = sheets.iter().filter(|s| s.open).map(|s| (s.view.bounds(), s.zoom)).find(|(b, _)| c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3]).map_or(((0.0, 0.0), 1.0), |(b, z)| ((b[0], b[1]), z));
                  // In the system's measure: with a zoom, that many times further and bigger.
-@@ -8060,6 +8108,21 @@ fn word_right(t: &str, b: usize) -> usize {
+@@ -5922,6 +5973,7 @@ pub fn run(
+             m.view = view;
+             m.views.clone_from(&draw.views);
+             m.facts.clone_from(&facts);
++            crate::tohru_lock::zero_copies(&mut m.texts);
+             m.texts.clone_from(&texts);
+             m.window_tex.clone_from(&draw.window_tex);
+             m.terms = term_versions;
+@@ -8063,6 +8115,21 @@ fn word_right(t: &str, b: usize) -> usize {
      t.len()
  }
  
@@ -291,7 +325,7 @@ index 930bea2..3f0a466 100644
  /// The field being typed into: which text, where the cursor is and from where it was
  /// selected. In bytes, always on the boundary of a letter.
  struct Editing {
-@@ -10151,6 +10214,18 @@ mod selection_tests {
+@@ -10154,6 +10221,18 @@ mod selection_tests {
          assert_eq!(s, "");
      }
  

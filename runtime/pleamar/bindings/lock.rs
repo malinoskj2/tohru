@@ -197,13 +197,27 @@ pub fn exit_code(normal: i32) -> i32 {
     }
 }
 
-/// Overwrites a buffer that held a password before it is freed.
+/// Overwrites a buffer that held a password before it is freed, its spare
+/// capacity included: a password that was longer once leaves bytes past the end.
 pub fn zero(text: &mut String) {
-    // SAFETY: zero bytes are valid UTF-8.
-    unsafe { text.as_bytes_mut() }
-        .iter_mut()
-        .for_each(|b| unsafe { std::ptr::write_volatile(b, 0) });
-    text.clear();
+    // SAFETY: the whole capacity belongs to the allocation, and is cleared before
+    // the string is read again, so no byte past its length is ever taken as text.
+    unsafe {
+        let bytes = text.as_mut_vec();
+        let start = bytes.as_mut_ptr();
+        for i in 0..bytes.capacity() {
+            std::ptr::write_volatile(start.add(i), 0);
+        }
+        bytes.clear();
+    }
+}
+
+/// While a lock or the greeter guards passwords, the copies the drawing keeps of
+/// the texts are zeroed before they are overwritten or let go.
+pub fn zero_copies(texts: &mut [String]) {
+    if active() || crate::tohru_greeter::greeter() {
+        texts.iter_mut().for_each(zero);
+    }
 }
 
 /// What the logic is told while a lock is engaged instead of a secret field's
@@ -404,6 +418,26 @@ pub(crate) mod tests {
         assert_eq!(masked(&s), "••••••••");
         zero(&mut s);
         assert!(s.is_empty());
+        let mut long = String::with_capacity(64);
+        long.push_str("correct horse battery");
+        long.truncate(3);
+        let (start, capacity) = (long.as_ptr(), long.capacity());
+        zero(&mut long);
+        // SAFETY: the allocation is still owned by `long`, and every byte was written by zero().
+        let all = unsafe { std::slice::from_raw_parts(start, capacity) };
+        assert!(all.iter().all(|b| *b == 0), "spare capacity keeps nothing");
+    }
+
+    #[test]
+    fn tohru_lock_draw_copies_are_zeroed_only_while_guarded() {
+        let _g = fresh();
+        let mut copies = vec![String::from("open")];
+        zero_copies(&mut copies);
+        assert_eq!(copies, ["open"]);
+        engaged();
+        zero_copies(&mut copies);
+        assert!(copies[0].is_empty());
+        clear();
     }
 
     /// The real PAM conversation against a private service: pam_exec checks the
