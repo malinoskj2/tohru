@@ -1,4 +1,4 @@
-language 0.4
+language 0.15
 scene TohruNotifications {
     surface { size: 404, 620; anchor: corner; margin: 0; level: overlay; keyboard: exclusive while center_open; screens: all }
     permissions { services: "notifications", "notifications.*", "notification_history", "sound", "files", "files.write", "say:tohru" }
