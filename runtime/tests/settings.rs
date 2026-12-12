@@ -524,11 +524,12 @@ fn notifications_position_defaults_to_top_right_and_round_trips() {
 }
 
 #[test]
-fn assistant_settings_default_to_voice_on_and_validate() {
+fn assistant_settings_default_to_voice_off_without_models_and_validate() {
     let files = Fixture::new();
     fs::write(files.managed(), "").unwrap();
     let mut owner = files.owner();
-    assert_eq!(owner.get(Key::AssistantVoice).value, Value::Bool(true));
+    assert_eq!(owner.get(Key::AssistantVoice).value, Value::Bool(false));
+    assert_eq!(owner.get(Key::AssistantVoice).origin, Origin::Default);
     assert_eq!(
         owner.get(Key::AssistantProvider).value,
         Value::Text(String::new())
@@ -624,6 +625,33 @@ fn assistant_settings_default_to_voice_on_and_validate() {
     let owner = files.owner();
     assert_eq!(owner.get(Key::AssistantVoice).value, Value::Bool(true));
     assert_eq!(owner.get(Key::AssistantVoice).origin, Origin::Nix);
+}
+
+#[test]
+fn voice_defaults_on_once_both_required_models_are_set() {
+    let files = Fixture::new();
+    fs::write(
+        files.managed(),
+        "[assistant]\nvad_model = \"/m/vad.onnx\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        files.owner().get(Key::AssistantVoice).value,
+        Value::Bool(false)
+    );
+    fs::write(
+        files.managed(),
+        "[assistant]\nvad_model = \"/m/vad.onnx\"\nasr_model = \"/m/asr\"\n",
+    )
+    .unwrap();
+    let owner = files.owner();
+    assert_eq!(owner.get(Key::AssistantVoice).value, Value::Bool(true));
+    assert_eq!(owner.get(Key::AssistantVoice).origin, Origin::Default);
+    fs::write(files.user(), "[assistant]\nvoice = false\n").unwrap();
+    assert_eq!(
+        files.owner().get(Key::AssistantVoice).value,
+        Value::Bool(false)
+    );
 }
 
 #[test]

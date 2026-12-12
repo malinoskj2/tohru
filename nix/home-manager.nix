@@ -196,7 +196,8 @@ in {
           `assistant.voice` is false and the default package leaves out the voice
           service and its speech dependencies, so nothing can open the microphone
           or load a model; the chat popup keeps working. Enabled, the setting is
-          left to the user's config (on unless they turn it off).
+          left to the user's config, which defaults it on only once
+          `voice.vadModel` and `voice.asrModel` (or the matching settings) are set.
         '';
       };
       voice.echoCancel = lib.mkOption {

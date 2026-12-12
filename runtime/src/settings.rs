@@ -771,9 +771,9 @@ impl Key {
             | Self::AssistantQuickVoiceCache
             | Self::AssistantReducedMotion
             | Self::AssistantAfkEnabled
+            | Self::AssistantVoice
             | Self::AssistantAfkQuietRest => Value::Bool(false),
             Self::Corners
-            | Self::AssistantVoice
             | Self::AssistantContextualEntrances
             | Self::AssistantPersona
             | Self::AssistantMemory => Value::Bool(true),
@@ -1406,6 +1406,15 @@ impl Owner {
             (value.clone(), Origin::Nix)
         } else if let Some(value) = self.user.values.get(&key) {
             (value.clone(), Origin::User)
+        } else if key == Key::AssistantVoice {
+            let configured =
+                |model| matches!(self.get(model).value, Value::Text(path) if !path.is_empty());
+            (
+                Value::Bool(
+                    configured(Key::AssistantVadModel) && configured(Key::AssistantAsrModel),
+                ),
+                Origin::Default,
+            )
         } else {
             (key.default_value(), Origin::Default)
         };

@@ -206,7 +206,7 @@ fn defaults() -> BTreeMap<String, Value> {
         ("appearance.font_mono", text("DejaVu Sans Mono")),
         ("assistant.voice_python", text("python3")),
         ("assistant.voice_environment", text("")),
-        ("assistant.voice", Value::Boolean(true)),
+        ("assistant.voice", Value::Boolean(false)),
         ("assistant.voice_source", text("")),
         ("assistant.tts_engine", text("kokoro")),
         ("assistant.afk_enabled", Value::Boolean(false)),
@@ -227,6 +227,18 @@ fn defaults() -> BTreeMap<String, Value> {
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect()
+}
+
+/// Voice defaults on only once both models it cannot start without are set.
+fn voice_models_configured(values: &BTreeMap<String, Value>) -> bool {
+    ["assistant.vad_model", "assistant.asr_model"]
+        .iter()
+        .all(|name| {
+            values
+                .get(*name)
+                .and_then(Value::as_str)
+                .is_some_and(|path| !path.is_empty())
+        })
 }
 
 /// The writable config path under `$XDG_CONFIG_HOME`.
@@ -263,12 +275,20 @@ impl Config {
     pub fn from_layers(layers: &[(toml::Table, bool)]) -> Result<Self, ConfigError> {
         let mut values = defaults();
         let mut managed = BTreeSet::new();
+        let mut voice_set = false;
         for (table, owned) in layers {
             let layer = flatten(table);
             if *owned {
                 managed.extend(layer.keys().cloned());
             }
+            voice_set |= layer.contains_key("assistant.voice");
             values.extend(layer);
+        }
+        if !voice_set {
+            values.insert(
+                "assistant.voice".to_owned(),
+                Value::Boolean(voice_models_configured(&values)),
+            );
         }
         Self::validate(values, managed)
     }
@@ -481,6 +501,21 @@ mod tests {
         assert!(!config.wallpaper_enabled);
         assert!(config.managed.contains("appearance.font_text"));
         assert_eq!(config.text("appearance.font_text"), "Custom Sans");
+    }
+
+    #[test]
+    fn voice_defaults_on_only_with_both_models() {
+        assert!(!Config::from_layers(&[]).unwrap().voice);
+        let vad = "[assistant]\nvad_model=\"/m/vad.onnx\"\n";
+        assert!(!Config::from_layers(&[(layer(vad), true)]).unwrap().voice);
+        let both = "[assistant]\nvad_model=\"/m/vad.onnx\"\nasr_model=\"/m/asr\"\n";
+        assert!(Config::from_layers(&[(layer(both), true)]).unwrap().voice);
+        let off = "[assistant]\nvoice=false\n";
+        assert!(
+            !Config::from_layers(&[(layer(both), true), (layer(off), false)])
+                .unwrap()
+                .voice
+        );
     }
 
     #[test]
