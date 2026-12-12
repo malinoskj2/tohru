@@ -29,20 +29,17 @@ let
   manifestPatch = writeText "pleamar-manifest.patch" (lib.concatMapStrings (line: line + "\n")
     (lib.concatMap (patch: manifestSections (builtins.readFile patch))
       (builtins.filter (patch: lib.hasInfix "--- a/Cargo.toml" (builtins.readFile patch)) pleamarPatches)));
-  # Patched manifests, lock file and an empty stand-in for every upstream Rust file, so each declared
-  # target exists: what crane's dependency build needs, and nothing else.
-  pleamarDependencySource = runCommand "pleamar-tohru-dependency-source" { } ''
+  # Patched manifests, lock file and the crate roots, from which crane stubs every declared target.
+  pleamarManifests = runCommand "pleamar-tohru-dependency-source" { } ''
     mkdir upstream
     tar -xzf ${pleamarArchive} --strip-components=1 -C upstream
     cd upstream
     patch -p1 --no-backup-if-mismatch < ${manifestPatch}
-    mkdir -p $out/foundation/src
+    mkdir -p $out/src $out/foundation/src
     cp Cargo.toml $out/
-    find . -name '*.rs' -printf '%P\n' | while read -r file; do
-      mkdir -p "$out/$(dirname "$file")"
-      echo 'fn main() {}' > "$out/$file"
+    for root in src/lib.rs src/main.rs; do
+      if test -e $root; then touch $out/$root; fi
     done
-    : > $out/src/lib.rs
     cp ${../runtime/pleamar/Cargo.lock} $out/Cargo.lock
     cp ${../runtime/Cargo.toml} $out/foundation/Cargo.toml
     touch $out/foundation/src/lib.rs
@@ -56,8 +53,13 @@ let
     nativeCheckInputs = [ python3 dbus ];
     buildInputs = [ fontconfig wayland libxkbcommon linux-pam libffi ];
   };
-  pleamarArtifacts = craneLib.buildDepsOnly (pleamarCommon // { dummySrc = pleamarDependencySource; });
+  pleamarArtifacts = craneLib.buildDepsOnly (pleamarCommon // { dummySrc = craneLib.mkDummySrc { src = pleamarManifests; }; });
+  cargoExtraArgs = "--locked";
+  # Owned native boundaries only; includes the isolated role-install regression.
+  # Upstream's broader tests can require desktop services and remain separate.
+  cargoTestExtraArgs = "--lib tohru_";
   runtimeUnwrapped = craneLib.buildPackage (pleamarCommon // {
+    inherit cargoExtraArgs cargoTestExtraArgs;
     cargoArtifacts = pleamarArtifacts;
     src = pleamarArchive;
     patches = pleamarPatches;
@@ -75,9 +77,6 @@ let
       cp ${../runtime/pleamar/Cargo.lock} Cargo.lock
     '';
     nativeBuildInputs = pleamarCommon.nativeBuildInputs ++ [ makeWrapper ];
-    # Owned native boundaries only; includes the isolated role-install regression.
-    # Upstream's broader tests can require desktop services and remain separate.
-    cargoTestExtraArgs = "--lib tohru_";
     postInstall = ''
       mkdir -p $out/share/licenses/pleamar-tohru
       cp LICENSE THIRD-PARTY.md $out/share/licenses/pleamar-tohru/
@@ -86,7 +85,7 @@ let
     postFixup = ''
       wrapProgram $out/bin/pleamar --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ vulkan-loader libglvnd wayland ]}
     '';
-    passthru = { cargoArtifacts = pleamarArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = "--lib tohru_"; };
+    passthru = { inherit cargoExtraArgs cargoTestExtraArgs; cargoArtifacts = pleamarArtifacts; };
     meta = { license = [ lib.licenses.bsd3 lib.licenses.mit ]; platforms = lib.platforms.linux; };
   });
   runtime = callPackage ./runtime-wrapper.nix { runtime = runtimeUnwrapped; };

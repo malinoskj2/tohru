@@ -11,6 +11,8 @@ let
     cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../desktop/Cargo.lock; };
     nativeCheckInputs = [ bash dbus ];
   };
+  cargoExtraArgs = "--locked";
+  cargoTestExtraArgs = "";
   cargoArtifacts = craneLib.buildDepsOnly (common // {
     # crane's dummy source keeps only a top-level Cargo.lock.
     dummySrc = craneLib.mkDummySrc {
@@ -20,7 +22,7 @@ let
   });
 in
 craneLib.buildPackage (common // {
-  inherit cargoArtifacts;
+  inherit cargoArtifacts cargoExtraArgs cargoTestExtraArgs;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -32,7 +34,7 @@ craneLib.buildPackage (common // {
   postPatch = ''
     patchShebangs --build ../bin/tohru-lock ../bin/tohru-native
   '';
-  passthru = { inherit cargoArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = ""; };
+  passthru = { inherit cargoArtifacts cargoExtraArgs cargoTestExtraArgs; };
   meta = {
     description = "Tohru's desktop helpers, assistant and Discord broker";
     license = lib.licenses.mit;

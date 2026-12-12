@@ -54,6 +54,8 @@ let
     cargoVendorDir = craneLib.vendorCargoDeps { cargoLock = ../voice/Cargo.lock; };
     SHERPA_ONNX_LIB_DIR = "${sherpaLibraries}/lib";
   };
+  cargoExtraArgs = "--locked";
+  cargoTestExtraArgs = "";
   cargoArtifacts = craneLib.buildDepsOnly (common // {
     # crane's dummy source keeps only a top-level Cargo.lock.
     dummySrc = craneLib.mkDummySrc {
@@ -63,7 +65,7 @@ let
   });
 in
 craneLib.buildPackage (common // {
-  inherit cargoArtifacts;
+  inherit cargoArtifacts cargoExtraArgs cargoTestExtraArgs;
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -94,7 +96,7 @@ craneLib.buildPackage (common // {
       } \
       --add-flags "--assets $out/share/tohru/voice --high-worker $out/libexec/tohru-voice-qwen3-worker"
   '';
-  passthru = { inherit cargoArtifacts; cargoExtraArgs = "--locked"; cargoTestExtraArgs = ""; };
+  passthru = { inherit cargoArtifacts cargoExtraArgs cargoTestExtraArgs; };
   meta = {
     description = "Tohru voice service: wake, turn taking, recognition and speech";
     license = [
