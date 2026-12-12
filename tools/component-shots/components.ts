@@ -48,6 +48,8 @@ const CARET = { x: 776, y: 386, w: 64, h: 54 };
 const water = (name: string) => name in WATER ? { ignore: [WATER[name as keyof typeof WATER]] } : {};
 // Toasts keep shifting by a dozen levels while they are shown.
 const TOASTS = { channel: 18 };
+// The notification centre's glass fill keeps moving by up to 29 levels (its cards, under 10).
+const CENTRE = { channel: 32 };
 
 // A month-grid cell (Sunday-first, starting at the week of the 1st) that is not today's: picking today draws nothing new.
 export function pickedCell(now = new Date()) {
@@ -279,10 +281,10 @@ export const COMPONENTS: Component[] = [
     (s) => s.step("toast", () => s.notify("Battery Monitor", "Controller battery low", "Pebble Controller is at 8%. Connect it to charge soon.", 2, "battery-caution")),
     { after: clearNotifications, ...TOASTS }),
   C("notification-centre", "Notifications", "The notification centre with recent notifications.",
-    (s) => filledCentre(s), { after: clearNotifications, ...TOASTS }),
+    (s) => filledCentre(s), { after: clearNotifications, ...CENTRE }),
   C("notification-centre-dnd", "Notifications", "The notification centre with Do Not Disturb on.",
     (s) => filledCentre(s, true),
-    { after: (s) => s.tohru("notifications", "dnd", "off").then(() => clearNotifications(s)), ...TOASTS }),
+    { after: (s) => s.tohru("notifications", "dnd", "off").then(() => clearNotifications(s)), ...CENTRE }),
 
   C("assistant-empty", "Assistant", "The assistant popup on a new chat.",
     (s) => s.step("new chat", () => s.tohru("assistant", "open").then(() => s.say("tohru", "emit assistant_new")))),
@@ -338,7 +340,7 @@ export const COMPONENTS: Component[] = [
   C("light-desktop", "Light glass", "The desktop over a bright wallpaper.", async () => {}, { ...LIGHT, crop: "full" }),
   C("light-toasts", "Light glass", "Toasts in light glass.", (s) => toasts(s), { ...LIGHT, after: clearNotifications, ...TOASTS }),
   C("light-notification-centre", "Light glass", "The notification centre in light glass.",
-    (s) => filledCentre(s), { ...LIGHT, after: clearNotifications, ...TOASTS }),
+    (s) => filledCentre(s), { ...LIGHT, after: clearNotifications, ...CENTRE }),
   C("light-assistant-chat", "Light glass", "The assistant in light glass.", (s) => chat(s), { ...LIGHT }),
   C("light-launcher", "Light glass", "The launcher in light glass.", (s) => tohru(s, "launcher", "open"), { ...LIGHT }),
   C("light-session-menu", "Light glass", "The session menu in light glass.", (s) => tohru(s, "session", "open"), { ...LIGHT, ...water("session") }),

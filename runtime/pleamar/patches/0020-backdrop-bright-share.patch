@@ -78,7 +78,7 @@ index fb8241b..98c96d1 100644
      ("grid", &["at", "columns", "gap", "width", "row", "show", "opacity"]),
      ("layout", &["at", "anchor", "gap", "padding", "align", "fill", "border", "glass", "lens", "shine", "refraction", "dispersion", "dome", "ripple", "frost", "smoke", "milk", "tint", "vivid", "mirror", "highlight", "corner", "show", "opacity", "cursor", "view", "step", "stick", "keep", "inertia", "content", "wrap", "size", "grow", "place"]),
 diff --git a/src/lens.rs b/src/lens.rs
-index e650f62..1fd9237 100644
+index e650f62..f0d2ea1 100644
 --- a/src/lens.rs
 +++ b/src/lens.rs
 @@ -225,6 +225,14 @@ pub struct Lens {
@@ -107,7 +107,7 @@ index e650f62..1fd9237 100644
          }
      }
  
-@@ -656,6 +668,34 @@ impl Lens {
+@@ -656,6 +668,37 @@ impl Lens {
          if t.checked.is_some() {
              self.judging = judging;
          }
@@ -135,20 +135,23 @@ index e650f62..1fd9237 100644
 +            return;
 +        }
 +        let Ok(view) = read.slice(..).get_mapped_range() else { return };
-+        let n = u32::from_ne_bytes(view[..4].try_into().unwrap());
++        let bright = u32::from_ne_bytes(view[..4].try_into().unwrap());
++        let known = u32::from_ne_bytes(view[4..8].try_into().unwrap());
 +        drop(view);
 +        read.unmap();
-+        self.bright_share = Some(n as f32 / BRIGHT_CELLS as f32);
++        if known > 0 {
++            self.bright_share = Some(bright as f32 / known as f32);
++        }
      }
  
      /// `PLEAMAR_LENS_LOG`: what the card counted for the last capture unmixed (it has long been submitted when the
-@@ -1573,6 +1613,83 @@ fn join_ours(had: Option<Vec<[f32; 4]>>, pieces: Option<&[[f32; 4]]>) -> Option<
+@@ -1573,6 +1616,90 @@ fn join_ours(had: Option<Vec<[f32; 4]>>, pieces: Option<&[[f32; 4]]>) -> Option<
      Some(had)
  }
  
 +/// How much of what is behind a box is bright: the box cut in a 16 × 16 grid, each cell the mean
-+/// of 4 × 4 points in it, and the cells whose Rec. 709 luma is over 55 % counted. Only the count
-+/// (four bytes) comes back from the card.
++/// of 4 × 4 points in it, and the cells whose Rec. 709 luma is over 55 % counted, out of those it
++/// knows something of. Only the two counts (eight bytes) come back from the card.
 +struct Bright {
 +    pipeline: wgpu::ComputePipeline,
 +    layout: wgpu::BindGroupLayout,
@@ -156,24 +159,31 @@ index e650f62..1fd9237 100644
 +    count: wgpu::Buffer,
 +}
 +
-+const BRIGHT_CELLS: u32 = 16 * 16;
 +
 +const BRIGHT_SHADER: &str = r#"
 +@group(0) @binding(0) var behind: texture_2d<f32>;
 +// x, y, width, height, in the background's pixels.
 +@group(0) @binding(1) var<uniform> area: vec4<u32>;
-+@group(0) @binding(2) var<storage, read_write> n: array<atomic<u32>, 1>;
++// The cells that are bright, and those that are known at all.
++@group(0) @binding(2) var<storage, read_write> n: array<atomic<u32>, 2>;
 +@compute @workgroup_size(16, 16) fn main(@builtin(global_invocation_id) g: vec3<u32>) {
 +    let origin = vec2<f32>(f32(area.x), f32(area.y));
 +    let cell = vec2<f32>(f32(area.z), f32(area.w)) / 16.0;
-+    var sum = vec3<f32>(0.0);
++    var sum = vec4<f32>(0.0);
 +    for (var j = 0u; j < 4u; j++) {
 +        for (var i = 0u; i < 4u; i++) {
 +            let at = origin + (vec2<f32>(g.xy) + (vec2<f32>(f32(i), f32(j)) + 0.5) / 4.0) * cell;
-+            sum += textureLoad(behind, vec2<i32>(at), 0).rgb;
++            sum += textureLoad(behind, vec2<i32>(at), 0);
 +        }
 +    }
-+    if dot(sum / 16.0, vec3<f32>(0.2126, 0.7152, 0.0722)) > 0.55 {
++    // The background is premultiplied, and known only in part under what is nearly opaque on the glass
++    // (a fill that covers all of it): its colour is the sum over what is known of it. A cell under
++    // something opaque throughout is not known, and not counted either way.
++    if sum.a < 0.05 * 16.0 {
++        return;
++    }
++    atomicAdd(&n[1], 1u);
++    if dot(sum.rgb / sum.a, vec3<f32>(0.2126, 0.7152, 0.0722)) > 0.55 {
 +        atomicAdd(&n[0], 1u);
 +    }
 +}
@@ -186,14 +196,14 @@ index e650f62..1fd9237 100644
 +            entries: &[
 +                wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
 +                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(16) }, count: None },
-+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(4) }, count: None },
++                wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::COMPUTE, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: wgpu::BufferSize::new(8) }, count: None },
 +            ],
 +        });
 +        let pl = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("how bright it is behind"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
 +        let shader = d.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("how bright it is behind"), source: wgpu::ShaderSource::Wgsl(BRIGHT_SHADER.into()) });
 +        let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("how bright it is behind"), layout: Some(&pl), module: &shader, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
 +        let area = d.create_buffer(&wgpu::BufferDescriptor { label: Some("where it is told how bright"), size: 16, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-+        let count = d.create_buffer(&wgpu::BufferDescriptor { label: Some("bright cells"), size: 4, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
++        let count = d.create_buffer(&wgpu::BufferDescriptor { label: Some("bright cells"), size: 8, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
 +        Bright { pipeline, layout, area, count }
 +    }
 +
@@ -217,8 +227,8 @@ index e650f62..1fd9237 100644
 +            pass.set_bind_group(0, &group, &[]);
 +            pass.dispatch_workgroups(1, 1, 1);
 +        }
-+        let read = dev.create_buffer(&wgpu::BufferDescriptor { label: Some("bright cells, to read"), size: 4, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-+        enc.copy_buffer_to_buffer(&self.count, 0, &read, 0, 4);
++        let read = dev.create_buffer(&wgpu::BufferDescriptor { label: Some("bright cells, to read"), size: 8, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
++        enc.copy_buffer_to_buffer(&self.count, 0, &read, 0, 8);
 +        read
 +    }
 +}
