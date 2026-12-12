@@ -13,7 +13,12 @@ mkdir -p -- "$destination"
 destination=$(cd -- "$destination" && pwd)
 archive=$(mktemp)
 trap 'rm -f -- "$archive"' EXIT
-curl --fail --location --silent --show-error "$archive_url" -o "$archive"
+# Packagers that fetch sources up front (makepkg, offline builders) pass the pinned archive in.
+if [[ -n ${TOHRU_PLEAMAR_ARCHIVE:-} ]]; then
+    cp -- "$TOHRU_PLEAMAR_ARCHIVE" "$archive"
+else
+    curl --fail --location --silent --show-error "$archive_url" -o "$archive"
+fi
 printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check --status
 tar -xzf "$archive" -C "$destination" --strip-components=1
 # The ceiling keeps git apply from treating an enclosing checkout as the repository, where it would skip these paths.

@@ -39,9 +39,17 @@ fn private(command: &mut Command, root: &Path) -> Output {
         .env("XDG_RUNTIME_DIR", root)
         .env("WAYLAND_DISPLAY", "wayland-test")
         .env("XDG_SESSION_ID", "test")
-        .env("TOHRU_MANAGED_CONFIG", "")
-        .output()
-        .unwrap()
+        .env("TOHRU_MANAGED_CONFIG", "");
+    // A copied executable stays busy while another test's fork still holds its write descriptor.
+    for _ in 0..100 {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
+    panic!("{command:?} stayed busy")
 }
 
 #[test]

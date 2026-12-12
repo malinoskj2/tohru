@@ -49,6 +49,7 @@ Usage: tohru panel toggle|open sound|calendar|network|media|bluetooth|wallpaper|
        tohru echo-cancel [--output FILE]
        tohru shortcuts [status|setup|configure]
        tohru greeter-check [--config FILE] [--settings FILE] [--json]
+       tohru version | --version
        tohru help
 
 Commands report native request acceptance, not completion.
@@ -57,6 +58,8 @@ Inspect status and settings-error for settings results or failure.
 HELP
 }
 fail() { printf '%s\n' "$1" >&2; exit 2; }
+bin_dir=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+[[ -n ${TOHRU_RUNTIME:-} || ! -x $bin_dir/pleamar ]] || export TOHRU_RUNTIME=$bin_dir/pleamar
 pleamar=${TOHRU_RUNTIME:-pleamar}
 audio_id() {
     [[ $1 =~ ^(0|[1-9][0-9]{0,9})$ ]] && (( 10#$1 <= 4294967295 )) || fail 'Audio ID must be a canonical unsigned 32-bit integer'
@@ -65,6 +68,18 @@ case ${1:-help} in
     help|--help|-h)
         [[ $# -le 1 ]] || fail 'help takes no arguments'
         usage
+        ;;
+    version|--version|-V)
+        [[ $# -le 1 ]] || fail 'version takes no arguments'
+        if [[ -r $bin_dir/../VERSION ]]; then
+            printf 'tohru %s\n' "$(<"$bin_dir/../VERSION")"
+        elif [[ -n ${TOHRU_VERSION:-} ]]; then
+            printf 'tohru %s\n' "$TOHRU_VERSION"
+        elif version=$(git -C "$bin_dir/.." describe --tags --always --dirty 2>/dev/null); then
+            printf 'tohru %s (checkout)\n' "$version"
+        else
+            printf 'tohru unknown\n'
+        fi
         ;;
     doctor|session-units|echo-cancel|shortcuts|greeter-check)
         exec "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/tohru-portability" "$@"

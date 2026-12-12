@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -uo pipefail
 root=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)
+# A release, package or ./build.sh puts the patched runtime beside these scripts.
+[[ -n ${TOHRU_RUNTIME:-} || ! -x $root/bin/pleamar ]] || export TOHRU_RUNTIME=$root/bin/pleamar
 runtime=${TOHRU_RUNTIME_OVERRIDE:-${TOHRU_RUNTIME:-pleamar}}
 styled=${TOHRU_GREETER_SCENE:-$root/shell/greeter/greeter.plm}
 plain=${TOHRU_GREETER_PLAIN_SCENE:-$root/shell/greeter/plain.plm}
