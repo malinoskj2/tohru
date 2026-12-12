@@ -91,6 +91,12 @@ pkgs.testers.runNixOSTest {
         machine.succeed("sh ${install} status")
         runs()
 
+    with subtest("restarting the unit registers the entry again"):
+        machine.succeed("echo -1 > /proc/sys/fs/binfmt_misc/tohru-origin")
+        refused()
+        machine.succeed("systemctl restart tohru-origin-binfmt.service")
+        runs()
+
     with subtest("start reloads the program instead of reusing the pin"):
         link = "bpftool -j prog show | jq -ce '[.[] | select(.type == \"struct_ops\") | .id] | select(length > 0)'"
         before = machine.succeed(link).strip()

@@ -9,8 +9,8 @@
 #   ./install.sh status          show whether it is registered (no root needed)
 #   sudo ./install.sh uninstall  unregister it and remove the boot files and the copy
 #
-# At boot a unit loads and pins the BPF program before systemd-binfmt, which
-# registers the entry from /etc/binfmt.d/tohru-origin.conf. TOHRU_ORIGIN_UNIT_DIR
+# At boot a unit loads and pins the BPF program and registers the entry before
+# systemd-binfmt, which registers it again from /etc/binfmt.d/tohru-origin.conf. TOHRU_ORIGIN_UNIT_DIR
 # and TOHRU_ORIGIN_BINFMT_DIR replace /etc/systemd/system and /etc/binfmt.d.
 set -eu
 name=tohru-origin
@@ -123,7 +123,7 @@ ConditionKernelVersion=>=7.3
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=$home/tohru-origin-binfmt load
+ExecStart=$home/tohru-origin-binfmt start
 ExecStop=$home/tohru-origin-binfmt stop
 
 [Install]

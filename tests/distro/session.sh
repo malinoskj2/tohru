@@ -243,6 +243,7 @@ for _ in $(seq 20); do
         tohru launcher open >> "$out/cli.log" 2>&1
         wait_for_quietly 15 is tohru-launcher launcher_visible true
     fi
+    is tohru-launcher launcher_query "" || { wtype -k Escape; wait_for_quietly 2 is tohru-launcher launcher_query ""; }
     wtype t
     wait_for_quietly 1 is tohru-launcher launcher_query t && break
 done

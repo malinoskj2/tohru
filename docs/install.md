@@ -168,7 +168,7 @@ tohru --version && tohru doctor
 program at `/sys/fs/bpf/tohru_origin` and registers the `binfmt_misc` entry
 `tohru-origin`. For later boots it writes `/etc/binfmt.d/tohru-origin.conf`, which
 `systemd-binfmt` registers along with every other entry, and enables
-`tohru-origin-binfmt.service`, which loads and pins the BPF program just before
+`tohru-origin-binfmt.service`, which loads the BPF program and registers the entry just before
 `systemd-binfmt` runs. Running `sudo /usr/local/lib/tohru-origin/tohru-origin-binfmt start`
 reloads the program and registers the entry again.
 `sudo tohru/binfmt/install.sh --no-boot` registers it only until the next reboot.
@@ -176,6 +176,9 @@ reloads the program and registers the entry again.
 `/etc/systemd/system` or `/etc/binfmt.d` read-only, set `TOHRU_ORIGIN_UNIT_DIR` (for
 example `/etc/systemd/system.control`) or `TOHRU_ORIGIN_BINFMT_DIR` for every
 `install.sh` command.
+If you later boot a kernel older than 7.3 or one without BTF, the unit and the
+`/etc/binfmt.d/tohru-origin.conf` entry fail at every boot. Remove them with
+`sudo tohru/binfmt/install.sh uninstall`, or delete that file by hand.
 
 To check that the handler is active:
 
