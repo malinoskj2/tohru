@@ -762,7 +762,8 @@ fn a_previewed_still_parks_the_video_so_reverting_is_a_loadfile() {
         loaded[1..],
         [
             json!(["loadfile", video, "replace"]),
-            json!(["seek", 3.0, "absolute"])
+            json!(["seek", 3.0, "absolute"]),
+            json!(["set_property", "pause", false])
         ]
     );
     assert_eq!(desktop.json(&["playing", "DP-1"])["backend"], "video");
@@ -806,5 +807,29 @@ fn stills_work_without_mpvpaper() {
     );
     desktop.settle((0, 1));
     assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
+    assert!(owner.stop());
+}
+
+#[test]
+fn a_still_drawer_that_dies_on_an_empty_output_is_reported() {
+    let desktop = Desktop::new(true);
+    let moon = desktop.still("moon.png");
+    std::fs::create_dir_all(desktop.path("state")).unwrap();
+    std::fs::write(
+        desktop.path("state/assignments.json"),
+        json!({"assignments": {"DP-1": moon}}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(desktop.path("still-fails"), b"").unwrap();
+    let owner = desktop.serve();
+    let status = common::wait_for(|| {
+        Some(desktop.json(&["status"])).filter(|status| !status["errors"]["DP-1"].is_null())
+    });
+    assert!(
+        status["errors"]["DP-1"]
+            .as_str()
+            .unwrap()
+            .contains("still wallpaper drawer exited")
+    );
     assert!(owner.stop());
 }

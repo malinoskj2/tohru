@@ -345,6 +345,8 @@ struct Player {
     file: String,
     /// When a still drawer that is still alive is taken to have mapped its surface.
     ready_at: Instant,
+    /// A parked mpvpaper's pause state from before it was parked, restored when it plays again.
+    paused: bool,
 }
 
 impl Player {
@@ -525,6 +527,7 @@ impl Owner {
             kind: Kind::Video,
             file: file.to_owned(),
             ready_at: Instant::now(),
+            paused: false,
         })
     }
 
@@ -544,6 +547,7 @@ impl Owner {
             kind: Kind::Still,
             file: file.to_owned(),
             ready_at: Instant::now() + STILL_SETTLE,
+            paused: false,
         })
     }
 
@@ -584,7 +588,9 @@ impl Owner {
     /// covers is paused and kept underneath instead.
     fn show_still(&mut self, name: &str, file: &str, park: bool) -> Result<(), WallpaperError> {
         let mut player = self.spawn_still(name, file)?;
-        if self.running(name)
+        // A still replacing a still swaps two idle drawers at once; anything else waits, so a
+        // drawer that dies at once is an error rather than a silent respawn every reconcile.
+        if self.shown(name) != Some(Kind::Still)
             && let Err(error) = Self::settle(&mut player)
         {
             terminate(player.child);
@@ -592,7 +598,10 @@ impl Owner {
         }
         if let Some(mut previous) = self.children.insert(name.to_owned(), player) {
             if park && previous.kind == Kind::Video && previous.alive() {
-                let _ = ipc(&self.socket(name), &json!(["set_property", "pause", true]));
+                let socket = self.socket(name);
+                previous.paused = ipc(&socket, &json!(["get_property", "pause"]))
+                    .is_ok_and(|paused| paused == json!(true));
+                let _ = ipc(&socket, &json!(["set_property", "pause", true]));
                 if let Some(stale) = self.parked.insert(name.to_owned(), previous) {
                     terminate(stale.child);
                 }
@@ -638,7 +647,16 @@ impl Owner {
                 self.spawn_video(name, file)?
             }
         };
-        if let Err(error) = play(&socket).and_then(|()| self.first_frame(name, file)) {
+        let resume = |socket: &Path| -> Result<(), WallpaperError> {
+            if warm {
+                ipc(socket, &json!(["set_property", "pause", player.paused]))?;
+            }
+            Ok(())
+        };
+        if let Err(error) = play(&socket)
+            .and_then(|()| resume(&socket))
+            .and_then(|()| self.first_frame(name, file))
+        {
             self.retire(name, player);
             return Err(error);
         }
