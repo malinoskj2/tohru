@@ -38,6 +38,8 @@ pub enum Key {
     WallpaperAssignments,
     WallpaperExecutable,
     WallpaperOptions,
+    WallpaperStillExecutable,
+    WallpaperStillMode,
     IdleOwner,
     IdleLockSeconds,
     IdleSuspendSeconds,
@@ -199,7 +201,7 @@ pub const ORCA_OFFLINE_MODES: [&str; 2] = ["error", "local"];
 pub const QUICK_VOICE_TRANSPORTS: [&str; 2] = ["api", "cli"];
 
 impl Key {
-    pub const ALL: [Self; 127] = [
+    pub const ALL: [Self; 129] = [
         Self::ShortcutsMode,
         Self::ShortcutLauncher,
         Self::ShortcutSession,
@@ -213,6 +215,8 @@ impl Key {
         Self::WallpaperAssignments,
         Self::WallpaperExecutable,
         Self::WallpaperOptions,
+        Self::WallpaperStillExecutable,
+        Self::WallpaperStillMode,
         Self::IdleOwner,
         Self::IdleLockSeconds,
         Self::IdleSuspendSeconds,
@@ -345,6 +349,8 @@ impl Key {
             Self::WallpaperAssignments => "wallpaper.assignments",
             Self::WallpaperExecutable => "wallpaper.executable",
             Self::WallpaperOptions => "wallpaper.options",
+            Self::WallpaperStillExecutable => "wallpaper.still_executable",
+            Self::WallpaperStillMode => "wallpaper.still_mode",
             Self::IdleOwner => "idle.owner",
             Self::IdleLockSeconds => "idle.lock_seconds",
             Self::IdleSuspendSeconds => "idle.suspend_seconds",
@@ -526,6 +532,8 @@ impl Key {
             Self::WallpaperAssignments => (&["wallpaper"], "assignments"),
             Self::WallpaperExecutable => (&["wallpaper"], "executable"),
             Self::WallpaperOptions => (&["wallpaper"], "options"),
+            Self::WallpaperStillExecutable => (&["wallpaper"], "still_executable"),
+            Self::WallpaperStillMode => (&["wallpaper"], "still_mode"),
             Self::IdleOwner => (&["idle"], "owner"),
             Self::IdleLockSeconds => (&["idle"], "lock_seconds"),
             Self::IdleSuspendSeconds => (&["idle"], "suspend_seconds"),
@@ -732,6 +740,8 @@ impl Key {
             Self::WallpaperAssignments => Value::Text("".to_owned()),
             Self::WallpaperExecutable => Value::Text("mpvpaper".to_owned()),
             Self::WallpaperOptions => Value::Text("no-audio loop-file=inf".to_owned()),
+            Self::WallpaperStillExecutable => Value::Text("swaybg".to_owned()),
+            Self::WallpaperStillMode => Value::Text("fill".to_owned()),
             Self::IdleOwner => Value::Text("external".to_owned()),
             Self::IdleLockSeconds => Value::Integer(300),
             Self::IdleSuspendSeconds => Value::Integer(0),
@@ -860,6 +870,11 @@ impl Key {
                 true
             }
             Self::WallpaperBackend if text == "mpvpaper" => true,
+            Self::WallpaperStillMode
+                if ["fill", "fit", "stretch", "center", "tile"].contains(&text) =>
+            {
+                true
+            }
             Self::IdleOwner if ["external", "tohru", "disabled"].contains(&text) => true,
             Self::WallpaperDirectory | Self::WallpaperAssignments | Self::VoiceEnvironment
                 if text.len() <= 4096
@@ -868,7 +883,10 @@ impl Key {
             {
                 true
             }
-            Self::WallpaperExecutable | Self::VoicePython | Self::WallpaperOptions
+            Self::WallpaperExecutable
+            | Self::WallpaperStillExecutable
+            | Self::VoicePython
+            | Self::WallpaperOptions
                 if text.len() <= 4096
                     && !text.is_empty()
                     && !text.chars().any(char::is_control) =>

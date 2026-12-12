@@ -211,11 +211,13 @@ restart their services after changing ownership, executable/options or environme
 | `shortcuts.session_trigger` | `""` | Optional preferred trigger request for portal-owned session-menu action |
 | `shortcuts.assistant_trigger` | `""` | Optional preferred trigger request for portal-owned assistant action |
 | `wallpaper.enabled` | `false` | Explicitly allow Tohru wallpaper ownership |
-| `wallpaper.backend` | `"mpvpaper"` | Supported still/video backend |
+| `wallpaper.backend` | `"mpvpaper"` | Supported video backend |
 | `wallpaper.directory` | `""` | Empty uses `~/Pictures/Wallpapers`; otherwise absolute directory |
 | `wallpaper.assignments` | `""` | Empty uses `$XDG_STATE_HOME/tohru/wallpaper/assignments.json`; otherwise absolute path |
 | `wallpaper.executable` | `"mpvpaper"` | Executable name or absolute path |
 | `wallpaper.options` | `"no-audio loop-file=inf"` | libmpv options, excluding socket/config/script overrides |
+| `wallpaper.still_executable` | `"swaybg"` | Draws still images: a swaybg-compatible program taking `-o OUTPUT -i FILE -m MODE`. Name or absolute path |
+| `wallpaper.still_mode` | `"fill"` | How a still covers its output: `fill`, `fit`, `stretch`, `center` or `tile` |
 | `idle.owner` | `"external"` | `external`, `disabled` or `tohru`; never starts a second known idle owner |
 | `idle.lock_seconds` | `300` | 0 disables idle lock, otherwise 1–86400 seconds |
 | `idle.suspend_seconds` | `0` | 0 disables idle suspend; otherwise greater than lock_seconds, up to 86400 |

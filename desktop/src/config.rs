@@ -196,6 +196,8 @@ fn defaults() -> BTreeMap<String, Value> {
         ("wallpaper.assignments", text("")),
         ("wallpaper.executable", text("mpvpaper")),
         ("wallpaper.options", text("no-audio loop-file=inf")),
+        ("wallpaper.still_executable", text("swaybg")),
+        ("wallpaper.still_mode", text("fill")),
         ("idle.owner", text("external")),
         ("idle.lock_seconds", Value::Integer(300)),
         ("idle.suspend_seconds", Value::Integer(0)),
@@ -300,6 +302,7 @@ impl Config {
         for name in [
             "wallpaper.executable",
             "wallpaper.options",
+            "wallpaper.still_executable",
             "assistant.voice_python",
         ] {
             let value = text(values, name);
@@ -316,6 +319,9 @@ impl Config {
             if value.len() > 4096 || (!value.is_empty() && !Path::new(&value).is_absolute()) {
                 return invalid(format!("{name} must be an absolute path"));
             }
+        }
+        if !crate::wallpaper::STILL_MODES.contains(&text(values, "wallpaper.still_mode").as_str()) {
+            return invalid("wallpaper.still_mode must be fill, fit, stretch, center or tile");
         }
         Ok(())
     }
@@ -485,6 +491,8 @@ mod tests {
             "[idle]\nlock_seconds=true",
             "[idle]\nowner=\"random\"",
             "[wallpaper]\ndirectory=\"relative\"",
+            "[wallpaper]\nstill_mode=\"zoom\"",
+            "[wallpaper]\nstill_executable=\"\"",
             "[assistant]\nafk_seed=\"2147483647\"",
             "[assistant]\nafk_scenes=\"corner_nap,unknown\"",
             "[appearance]\nfont_mono=\"Mono:bold\"",

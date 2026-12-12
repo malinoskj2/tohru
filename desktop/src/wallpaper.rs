@@ -17,6 +17,7 @@ use crate::{probe, pyjson, shell, wayland};
 pub const VIDEO: [&str; 5] = ["mp4", "webm", "mkv", "mov", "gif"];
 pub const STILL: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 pub const CONTROL: &str = "control.sock";
+const STILL_SETTLE: Duration = Duration::from_millis(300);
 const USAGE: &str = "usage: tohru-wallpaper serve|scan|status|apply|apply-missing|load|pause|seek|stop|thumbs|snapshot";
 
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +44,8 @@ pub enum WallpaperError {
     Options,
     #[error("mpvpaper failed to create its IPC socket; see journal")]
     Socket,
+    #[error("the still wallpaper drawer exited at once; see journal")]
+    Still,
     #[error("output is not currently advertised")]
     Output,
     #[error(
@@ -94,6 +97,27 @@ fn extension(path: &Path) -> Option<String> {
     path.extension()
         .map(|extension| extension.to_string_lossy().to_lowercase())
 }
+
+/// How a file is shown: videos by mpvpaper, stills by a static layer-shell drawer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Video,
+    Still,
+}
+
+impl Kind {
+    #[must_use]
+    pub fn of(path: &Path) -> Self {
+        if extension(path).is_some_and(|extension| VIDEO.contains(&extension.as_str())) {
+            Self::Video
+        } else {
+            Self::Still
+        }
+    }
+}
+
+/// The modes swaybg-compatible drawers take.
+pub const STILL_MODES: [&str; 5] = ["fill", "fit", "stretch", "center", "tile"];
 
 fn supported(path: &Path) -> bool {
     extension(path).is_some_and(|extension| {
@@ -287,12 +311,10 @@ pub fn scan(
                 continue;
             }
             let info = std::fs::metadata(&path)?;
-            let kind =
-                if extension(&path).is_some_and(|extension| VIDEO.contains(&extension.as_str())) {
-                    "video"
-                } else {
-                    "still"
-                };
+            let kind = match Kind::of(&path) {
+                Kind::Video => "video",
+                Kind::Still => "still",
+            };
             files.push(json!({"path": path.to_string_lossy(), "size": info.len(), "mtime": info.mtime(), "kind": kind}));
         }
     }
@@ -310,13 +332,40 @@ pub fn scan(
     Ok(result)
 }
 
-/// The session's one mpvpaper supervisor. Only children it created are ever terminated.
+/// One output's wallpaper process and what it shows.
+struct Player {
+    child: Child,
+    kind: Kind,
+    file: String,
+}
+
+fn terminate(mut child: Child) {
+    if let Some(pid) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+/// The session's one wallpaper supervisor: mpvpaper for videos, a static drawer for stills.
+/// Only children it created are ever terminated.
 pub struct Owner {
     executable: String,
     options: String,
+    still_executable: String,
+    still_mode: String,
     places: Places,
     assignments: Map<String, Value>,
-    children: HashMap<String, Child>,
+    children: HashMap<String, Player>,
     monitors: Vec<Map<String, Value>>,
     discovery: String,
     errors: Map<String, Value>,
@@ -328,6 +377,8 @@ impl Owner {
         Ok(Self {
             executable: config.text("wallpaper.executable").to_owned(),
             options: config.text("wallpaper.options").to_owned(),
+            still_executable: config.text("wallpaper.still_executable").to_owned(),
+            still_mode: config.text("wallpaper.still_mode").to_owned(),
             assignments: assignment_data(&places.state)?,
             places,
             children: HashMap::new(),
@@ -345,10 +396,14 @@ impl Owner {
         ))
     }
 
+    /// What the output's live wallpaper process shows, if it is still running.
+    fn shown(&mut self, name: &str) -> Option<Kind> {
+        let player = self.children.get_mut(name)?;
+        matches!(player.child.try_wait(), Ok(None)).then_some(player.kind)
+    }
+
     fn running(&mut self, name: &str) -> bool {
-        self.children
-            .get_mut(name)
-            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+        self.shown(name).is_some()
     }
 
     fn advertised(&self) -> BTreeSet<String> {
@@ -358,28 +413,23 @@ impl Owner {
             .collect()
     }
 
+    /// Ends a player, and its IPC socket when it had one.
+    fn retire(&self, name: &str, player: Player) {
+        let kind = player.kind;
+        terminate(player.child);
+        if kind == Kind::Video {
+            let _ = std::fs::remove_file(self.socket(name));
+        }
+    }
+
     pub fn stop(&mut self, name: &str) {
-        if let Some(mut child) = self.children.remove(name) {
-            if let Some(pid) = i32::try_from(child.id())
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-            }
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if matches!(child.try_wait(), Ok(None)) {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+        if let Some(player) = self.children.remove(name) {
+            self.retire(name, player);
         }
         let _ = std::fs::remove_file(self.socket(name));
     }
 
-    fn start(&mut self, name: &str, file: &str) -> Result<(), WallpaperError> {
-        self.stop(name);
+    fn spawn_video(&self, name: &str, file: &str) -> Result<Player, WallpaperError> {
         // Configured options must never replace our IPC endpoint or launch scripts.
         if ["input-ipc", "script", "config", "include"]
             .iter()
@@ -393,19 +443,72 @@ impl Owner {
             shell::quote(&socket.to_string_lossy()),
             self.options
         );
-        let child = Command::new(&self.executable)
+        let mut child = Command::new(&self.executable)
             .args(["-o", &options, name, file])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .spawn()?;
-        self.children.insert(name.to_owned(), child);
         let deadline = Instant::now() + Duration::from_secs(4);
         while !socket.exists() {
-            if !self.running(name) || Instant::now() > deadline {
-                self.stop(name);
+            if !matches!(child.try_wait(), Ok(None)) || Instant::now() > deadline {
+                terminate(child);
+                let _ = std::fs::remove_file(&socket);
                 return Err(WallpaperError::Socket);
             }
             std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(Player {
+            child,
+            kind: Kind::Video,
+            file: file.to_owned(),
+        })
+    }
+
+    /// A static drawer: one shared-memory buffer per output, drawn once, then idle.
+    fn spawn_still(&self, name: &str, file: &str) -> Result<Player, WallpaperError> {
+        let mut child = Command::new(&self.still_executable)
+            .args(["-o", name, "-i", file, "-m", &self.still_mode])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()?;
+        // swaybg has no readiness signal; one that survives decoding has mapped its surface.
+        let deadline = Instant::now() + STILL_SETTLE;
+        while Instant::now() < deadline {
+            if !matches!(child.try_wait(), Ok(None)) {
+                let _ = child.wait();
+                return Err(WallpaperError::Still);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(Player {
+            child,
+            kind: Kind::Still,
+            file: file.to_owned(),
+        })
+    }
+
+    /// Shows `file` on the output with the process its kind needs. The previous process exits
+    /// only once the new one is up, so switching kinds never uncovers the bare background; two
+    /// mpvpapers would share one IPC socket, so a video replacing a video goes first.
+    fn start(&mut self, name: &str, file: &str) -> Result<(), WallpaperError> {
+        let kind = Kind::of(Path::new(file));
+        if kind == Kind::Video {
+            if self.shown(name) == Some(Kind::Video) {
+                self.stop(name);
+            } else {
+                let _ = std::fs::remove_file(self.socket(name));
+            }
+        }
+        let player = match kind {
+            Kind::Video => self.spawn_video(name, file)?,
+            Kind::Still => self.spawn_still(name, file)?,
+        };
+        if let Some(previous) = self.children.insert(name.to_owned(), player) {
+            if kind == Kind::Video {
+                terminate(previous.child);
+            } else {
+                self.retire(name, previous);
+            }
         }
         Ok(())
     }
@@ -469,14 +572,19 @@ impl Owner {
     }
 
     fn playing(&mut self, name: &str) -> Value {
-        if !self.running(name) {
-            return Value::Null;
+        match self.shown(name) {
+            None => return Value::Null,
+            Some(Kind::Still) => {
+                let file = &self.children[name].file;
+                return json!({"path": file, "pos": 0, "duration": 0, "paused": false, "backend": "still"});
+            }
+            Some(Kind::Video) => {}
         }
         let socket = self.socket(name);
         let Ok(path) = ipc(&socket, &json!(["get_property", "path"])) else {
             return Value::Null;
         };
-        let mut result = json!({"path": path});
+        let mut result = json!({"path": path, "backend": "video"});
         for (key, property, default) in [
             ("pos", "time-pos", json!(0)),
             ("duration", "duration", json!(0)),
@@ -507,9 +615,14 @@ impl Owner {
         result
     }
 
-    /// Starts the output's mpvpaper if needed, then loads `file` and seeks to `start`.
+    /// Shows `file`: a still replaces whatever plays with a static drawer, and a video starts
+    /// the output's mpvpaper if needed, then loads `file` and seeks to `start`.
     fn load(&mut self, name: &str, file: &str, start: Option<f64>) -> Result<(), WallpaperError> {
-        if !self.running(name) {
+        if Kind::of(Path::new(file)) == Kind::Still {
+            let same = self.shown(name) == Some(Kind::Still) && self.children[name].file == file;
+            return if same { Ok(()) } else { self.start(name, file) };
+        }
+        if self.shown(name) != Some(Kind::Video) {
             self.start(name, file)?;
         }
         let socket = self.socket(name);
@@ -638,6 +751,7 @@ impl Owner {
                 }
             }
             ("apply" | "load" | "apply-missing", _) => return Err(WallpaperError::Arity),
+            ("pause" | "seek", 3) if self.shown(&name) == Some(Kind::Still) => {}
             ("pause", 3) if matches!(args[2].as_str(), "yes" | "no") => {
                 ipc(&socket, &json!(["set_property", "pause", args[2] == "yes"]))?;
             }

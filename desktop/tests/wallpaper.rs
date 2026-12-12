@@ -45,11 +45,20 @@ impl Desktop {
                 root.path().display()
             ),
         );
+        let still = common::script(
+            &root.path().join("bin"),
+            "swaybg",
+            &format!(
+                "[ -e {0}/still-fails ] && exit 1\nprintf '%s\\n' \"$@\" > {0}/still-args\ntrap 'kill $!; exit 0' TERM\nsleep 30 & wait $!\n",
+                root.path().display()
+            ),
+        );
         let config = format!(
-            "[wallpaper]\nenabled={enabled}\ndirectory=\"{}\"\nassignments=\"{}\"\nexecutable=\"{}\"\n",
+            "[wallpaper]\nenabled={enabled}\ndirectory=\"{}\"\nassignments=\"{}\"\nexecutable=\"{}\"\nstill_executable=\"{}\"\n",
             root.path().join("walls").display(),
             root.path().join("state/assignments.json").display(),
-            mpv.display()
+            mpv.display(),
+            still.display()
         );
         std::fs::write(root.path().join("config/tohru/config.toml"), config).unwrap();
         let desktop = Self {
@@ -206,7 +215,11 @@ fn mpvpaper_running(root: &Path) -> bool {
 }
 
 fn mpvpaper_count(root: &Path) -> usize {
-    let needle = root.join("bin/mpvpaper").display().to_string();
+    process_count(root, "mpvpaper")
+}
+
+fn process_count(root: &Path, program: &str) -> usize {
+    let needle = root.join("bin").join(program).display().to_string();
     std::fs::read_dir("/proc")
         .unwrap()
         .flatten()
@@ -242,7 +255,7 @@ fn owner_applies_persists_restores_and_stops_its_own_wallpapers() {
     let playing = desktop.json(&["playing", "DP-1"]);
     assert_eq!(
         playing,
-        json!({"path": file, "pos": 1.5, "duration": 10, "paused": false})
+        json!({"path": file, "backend": "video", "pos": 1.5, "duration": 10, "paused": false})
     );
     let assignments = std::fs::read_to_string(desktop.path("state/assignments.json")).unwrap();
     assert_eq!(
@@ -575,5 +588,110 @@ fn an_unacknowledged_loadfile_puts_the_committed_wallpaper_back() {
     assert_eq!(desktop.assigned(), json!({}));
     assert!(!mpvpaper_running(desktop.root.path()));
     assert_eq!(desktop.json(&["playing", "DP-1"]), Value::Null);
+    assert!(owner.stop());
+}
+
+impl Desktop {
+    fn still(&self, name: &str) -> String {
+        let path = self.path(&format!("walls/{name}"));
+        std::fs::write(&path, b"png").unwrap();
+        path.canonicalize().unwrap().display().to_string()
+    }
+
+    fn counts(&self) -> (usize, usize) {
+        (
+            mpvpaper_count(self.root.path()),
+            process_count(self.root.path(), "swaybg"),
+        )
+    }
+
+    fn settle(&self, expected: (usize, usize)) {
+        common::wait_for(|| Some(()).filter(|()| self.counts() == expected));
+    }
+}
+
+#[test]
+fn stills_use_the_static_drawer_and_switch_live_with_videos() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let moon = desktop.still("moon.png");
+    let video = desktop.file();
+    let socket = || {
+        std::fs::read_dir(desktop.control().parent().unwrap())
+            .unwrap()
+            .flatten()
+            .any(|entry| {
+                entry.path().extension() == Some("sock".as_ref())
+                    && entry.file_name() != "control.sock"
+            })
+    };
+
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert_eq!(
+        std::fs::read_to_string(desktop.path("still-args")).unwrap(),
+        format!("-o\nDP-1\n-i\n{moon}\n-m\nfill\n")
+    );
+    assert!(desktop.loaded.lock().unwrap().is_empty());
+    assert_eq!(
+        desktop.json(&["playing", "DP-1"]),
+        json!({"path": moon, "pos": 0, "duration": 0, "paused": false, "backend": "still"})
+    );
+    assert_eq!(desktop.json(&["pause", "DP-1", "yes"]), json!({"ok": true}));
+    assert_eq!(desktop.json(&["seek", "DP-1", "3"]), json!({"ok": true}));
+    assert!(!socket());
+
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &video]),
+        json!({"ok": true})
+    );
+    desktop.settle((1, 0));
+    assert!(socket());
+    assert_eq!(desktop.json(&["playing", "DP-1"])["backend"], "video");
+
+    assert_eq!(desktop.json(&["apply", "DP-1", &moon]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert!(!socket());
+    assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
+
+    let sun = desktop.still("sun.jpg");
+    assert_eq!(desktop.json(&["load", "DP-1", &sun]), json!({"ok": true}));
+    desktop.settle((0, 1));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(sun));
+    assert_eq!(desktop.assigned(), json!({"DP-1": moon}));
+
+    assert!(owner.stop());
+    desktop.settle((0, 0));
+    let restored = desktop.serve();
+    desktop.settle((0, 1));
+    let playing = common::wait_for(|| {
+        Some(desktop.json(&["status"])).filter(|status| !status["playing"]["DP-1"].is_null())
+    });
+    assert_eq!(playing["playing"]["DP-1"]["path"], json!(moon));
+    assert_eq!(desktop.json(&["stop", "DP-1"]), json!({"ok": true}));
+    desktop.settle((0, 0));
+    assert!(restored.stop());
+}
+
+#[test]
+fn a_still_drawer_that_dies_leaves_the_committed_video_playing() {
+    let desktop = Desktop::new(true);
+    let owner = desktop.serve();
+    let video = desktop.file();
+    assert_eq!(
+        desktop.json(&["apply", "DP-1", &video]),
+        json!({"ok": true})
+    );
+    desktop.settle((1, 0));
+    std::fs::write(desktop.path("still-fails"), b"").unwrap();
+    let moon = desktop.still("moon.png");
+    assert!(
+        desktop
+            .error(&["apply", "DP-1", &moon])
+            .contains("still wallpaper drawer exited")
+    );
+    desktop.settle((1, 0));
+    assert_eq!(desktop.assigned(), json!({"DP-1": video}));
+    assert_eq!(desktop.json(&["playing", "DP-1"])["path"], json!(video));
     assert!(owner.stop());
 }

@@ -1,6 +1,6 @@
 { lib, stdenvNoCC, runCommand, writeText, fetchurl, remarshal, pkg-config, makeWrapper, callPackage
 , fontconfig, wayland, jq, socat, ffmpeg-headless, findutils, gnugrep, curl, libxkbcommon, linux-pam, libffi, vulkan-loader, libglvnd, python3, dbus
-, libnotify, grim, util-linux, systemd, procps, coreutils, wayland-utils, swayidle, mpvpaper, wl-clipboard, xdg-terminal-exec
+, libnotify, grim, util-linux, systemd, procps, coreutils, wayland-utils, swayidle, mpvpaper, swaybg, wl-clipboard, xdg-terminal-exec
   # Without the voice service nothing for speech is installed; the setting then has nothing to start.
 , withVoice ? true
 , craneLib ? callPackage ./crane.nix { } }:
@@ -162,7 +162,7 @@ in stdenvNoCC.mkDerivation {
       --prefix PATH : ${lib.makeBinPath [ systemd coreutils ]}
     # Generic output discovery uses wayland-info; Hyprland IPC remains optional.
     wrapProgram $out/bin/tohru-wallpaper \
-      --prefix PATH : ${lib.makeBinPath [ wayland-utils mpvpaper jq socat ffmpeg-headless util-linux coreutils findutils gnugrep ]}
+      --prefix PATH : ${lib.makeBinPath [ wayland-utils mpvpaper swaybg jq socat ffmpeg-headless util-linux coreutils findutils gnugrep ]}
     wrapProgram $out/bin/tohru-media-art \
       --prefix PATH : ${lib.makeBinPath [ curl coreutils ]}
     wrapProgram $out/bin/tohru-screens --prefix PATH : ${lib.makeBinPath [ grim wayland-utils systemd ]}
