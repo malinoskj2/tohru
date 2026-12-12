@@ -2,7 +2,7 @@
 
 This follows `25a5c9b6a64b7e6d9b53407aa7c5e66e70d130ac`, retaining its exact
 source in `.tmp/revision-baseline/` and its original frozen twelve-case evidence
-in `docs/measurements/natural-turns.json`. The pre-feature source remains
+in `internal/measurements/natural-turns.json`. The pre-feature source remains
 `337530073ae51c5f5e5a16c60c99ccd3776d2ddb`. Semantic mode remains **off**.
 
 ## Changes
@@ -103,7 +103,7 @@ separation is real transport evidence, not a claim of equivalent audio-latency g
 In particular, the current Codex adapter emits text on `item.completed`, not on
 individual model tokens: this interval includes completion/CLI shutdown after a
 completed assistant message. Claude supports token deltas, but its quota prevented
-an equivalent live measurement. See [model/effort follow-up](voice-text-models.md).
+an equivalent live measurement. See [model/effort follow-up](../docs/voice-text-models.md).
 
 Replaying those actual decisions and timings through production capture against
 the same six authored transcripts yields:

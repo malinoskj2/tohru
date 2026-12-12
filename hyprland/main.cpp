@@ -101,7 +101,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         stop();
         throw;
     }
-    return {"desktop-effects", "Optional compositor focus, titlebar, chooser and launcher effects", "jesse", "0.1.0"};
+    return {"desktop-effects", "Optional compositor focus, titlebar, chooser and launcher effects", "Tohru contributors", "0.1.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

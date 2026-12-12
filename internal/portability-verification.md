@@ -9,7 +9,7 @@ The selected session was confirmed by the supervisor as Codex gpt-6.1-sol, mediu
 Implementation is available across the requested areas. **Combined compilation,
 Nix evaluation/builds and live acceptance remain unverified**, not silently waived.
 This report separates source/policy/protocol-fixture evidence from real desktop
-compatibility. Setup instructions are in [standalone.md](standalone.md).
+compatibility. Setup instructions are in [standalone.md](../docs/standalone.md).
 
 ## Main integration checks
 
@@ -93,7 +93,7 @@ Latest results under this worktree's `.tmp/`:
   statuses. The final policy/doctor extensions were rerun afterwards and passed 23 tests.
 
 An actual sanitized JSON excerpt is in
-[examples/doctor-sandbox.json](examples/doctor-sandbox.json). Doctor's explicit
+[examples/doctor-sandbox.json](../docs/examples/doctor-sandbox.json). Doctor's explicit
 contract: 0 required checks healthy (optional warnings allowed), 1 required failure,
 2 invalid/inaccessible config, 3 required unknown with no definite failure.
 Every check includes required/severity and automation can inspect summary lists.

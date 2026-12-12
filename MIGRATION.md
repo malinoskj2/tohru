@@ -137,7 +137,7 @@ Every role is its own process and can restart on its own. Scenes talk with
 
 Remove j2bar:
 
-- [x] `flake.nix`: drop the `j2bar` input (`git+file:///home/jesse/projects/j2bar`)
+- [x] `flake.nix`: drop the `j2bar` input (a local `git+file://` checkout)
       and add a `tohru` input.
 - [x] `hosts/common/optional/j2bar.nix`: replace with a Tohru module
       (`programs.tohru`, managed settings, units). Keep `programs.hyprlock.enable`;

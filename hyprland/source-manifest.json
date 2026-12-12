@@ -1,5 +1,5 @@
 {
-  "source_repository": "/home/jesse/projects/j2bar",
+  "source_repository": "j2bar",
   "source_commit": "3a8daa5e077f4085b5262041ea4832373b8754ca",
   "files_sha256": {
     "Abi.hpp": "27342837b9e5ff15dd0eaf4378c37d39d739bd007f49ffe9f0e42025cd523f0d",

@@ -107,7 +107,7 @@ No production database was opened or downgraded. The unshipped earlier candidate
 schema-2 test databases must be exported with that candidate and imported into a
 fresh database to use this revision; do not change a production schema version by hand.
 
-See [measurement and remaining gates](natural-turn-measurement.md).
+See [measurement and remaining gates](../internal/natural-turn-measurement.md).
 
 ## Pipeline and safety
 

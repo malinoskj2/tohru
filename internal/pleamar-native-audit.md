@@ -74,7 +74,7 @@ The same release changes lock startup, initial state, output copies and monitor 
 
 ### Patch inventory
 
-Every entry below ships on the audited base. “Keep” records a continuing consumer or a distinct behavior. Only 0028 has a verified full replacement in the upstream comparison. The individual diffs and [local architecture notes](architecture.md#runtime-patches) carry the implementation details.
+Every entry below ships on the audited base. “Keep” records a continuing consumer or a distinct behavior. Only 0028 has a verified full replacement in the upstream comparison. The individual diffs and [local architecture notes](../docs/architecture.md#runtime-patches) carry the implementation details.
 
 | Patches | Judgment |
 |---|---|

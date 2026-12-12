@@ -368,7 +368,7 @@ in {
 ### 3.2 Greeter User Access to Fonts, Wallpaper, and Config
 
 - **Fonts:** Pleamar uses `cosmic-text` with the `fontconfig` feature (`Cargo.toml:54`). In `~/nix/hosts/common/optional/fonts.nix`, `sf-pro`, `sf-compact`, `sf-mono`, `ny`, `lato`, and `fira-code` are already installed via NixOS `fonts.packages` and registered system-wide in `/etc/fonts/fonts.conf`. The `greeter` user gets `SF Pro Display` and `SF Pro Text` with zero extra configuration. *(For external users of Tohru's NixOS module, document that required fonts must be in NixOS `fonts.packages`, not Home Manager `home.packages`.)*
-- **Wallpaper:** Passing a path to `services.tohru-greeter.wallpaper` copies it into `/nix/store` (world-readable `0444`). For `home`, where desktop wallpapers are videos under `~/nix/users/jesse/hyprland-desktop/wallpapers/`, either point to a curated static image or derive a PNG frame at build time with `pkgs.runCommand` + `ffmpeg-headless`. Never reference a path under `/home/jesse/` (`0700`).
+- **Wallpaper:** Passing a path to `services.tohru-greeter.wallpaper` copies it into `/nix/store` (world-readable `0444`). For `home`, where desktop wallpapers are videos under `~/nix/users/jesse/hyprland-desktop/wallpapers/`, either point to a curated static image or derive a PNG frame at build time with `pkgs.runCommand` + `ffmpeg-headless`. Never reference a path under `~/` (`0700`).
 - **Config:** Generated into `/nix/store/...-tohru-greeter.toml` and injected via `TOHRU_MANAGED_CONFIG`. Runtime state (last user/session) lives in `/var/lib/tohru-greeter/` via `systemd.tmpfiles.rules`.
 
 ### 3.3 Consumer Snippet (Reference for `~/nix/hosts/home/configuration.nix` — Do Not Edit Yet)

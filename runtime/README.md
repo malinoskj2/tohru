@@ -64,4 +64,4 @@ after ext-session-lock confirms ownership. `pleamar --tohru-capabilities` prints
 a versioned JSON marker without opening a display or loading models. Doctor uses
 it to reject unknown/stock runtimes. All three patches are part of the prepared
 source and Nix/release build paths. See [standalone setup](../docs/standalone.md)
-and [actual verification/gates](../docs/portability-verification.md).
+and [actual verification/gates](../internal/portability-verification.md).

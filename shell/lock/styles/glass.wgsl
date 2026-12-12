@@ -1,4 +1,4 @@
-// The n05 buoyant-plume glass (docs/sound-unfolded-mockups/shaders) as a lock panel.
+// The n05 buoyant-plume glass (internal/sound-unfolded-mockups/shaders) as a lock panel.
 // a = level, frost scale, light scale, wrong; b = light glass, corner, -, frozen clock.
 const LAV = vec3<f32>(0.7059, 0.7451, 0.9961);
 

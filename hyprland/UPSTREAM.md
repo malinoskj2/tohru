@@ -1,6 +1,6 @@
 # Source and compatibility provenance
 
-Extracted from `/home/jesse/projects/j2bar`, HEAD
+Extracted from the `j2bar` repository, HEAD
 `3a8daa5e077f4085b5262041ea4832373b8754ca` on 2026-11-07.
 The checkout contained unrelated README/Rust/golden/performance changes; none of
 the selected `hyprland/` files or root license was dirty. `source-manifest.json`
@@ -56,7 +56,7 @@ must be built from the same compositor derivation used by the candidate session.
 Pass that derivation explicitly as `hyprland` to package.nix.
 
 Hyprland 0.57 includes upstream's first-frame tearing fix (b04e606), which
-`/home/jesse/nix/hosts/home/gaming.nix` carried as tearing-first-frame.patch
+the owner's NixOS configuration (`hosts/home/gaming.nix`) carried as tearing-first-frame.patch
 for 0.56.2. The standalone flake is the unpatched exact upstream baseline; any
 locally patched desktop build must still build the plugin from that derivation.
 

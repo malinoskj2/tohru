@@ -97,7 +97,7 @@ effort settings, and its default was not changed based on speculation.
 
 ## Reproduce, evidence and verification
 
-[Raw authored prompts, replies, configuration and timing rows](measurements/voice-text-models.json)
+[Raw authored prompts, replies, configuration and timing rows](../internal/measurements/voice-text-models.json)
 include all outcomes, including the two Luna semantic mistakes and Claude failure.
 Scratch evidence is under `.tmp/voice-models-*` and `.tmp/semantic-cloud-*` in this
 worktree. This task made 71 bounded cloud attempts: 56 initial Codex text samples,

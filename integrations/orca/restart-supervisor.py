@@ -20,7 +20,11 @@ DESKTOP_KEYS = {
     'XDG_CURRENT_DESKTOP', 'XDG_SESSION_DESKTOP', 'LANG', 'XMODIFIERS',
     'GTK_IM_MODULE', 'QT_IM_MODULE', 'ELECTRON_OZONE_PLATFORM_HINT',
 }
-TRUSTED_PATH = '/run/current-system/sw/bin:/etc/profiles/per-user/jesse/bin'
+TRUSTED_PATH = os.environ.get('TOHRU_ORCA_TRUSTED_PATH') or ':'.join((
+    '/run/current-system/sw/bin',
+    f'/etc/profiles/per-user/{pwd.getpwuid(os.getuid()).pw_name}/bin',
+    '/usr/local/bin', '/usr/bin', '/bin',
+))
 DENIED_KEYS = (
     'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'LD_LIBRARY_PATH', 'ORCA_CLI_COMMAND',
     'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_PANE_KEY', 'ORCA_TAB_ID',

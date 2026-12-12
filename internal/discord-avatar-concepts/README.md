@@ -9,7 +9,7 @@ the existing mascot assets, with prompt/hash provenance in
 The live Discord account has not been updated.
 
 All exploration originals, comparison HTML, metadata and captures are preserved
-under `/home/jesse/projects/tohru/.tmp/discord-avatars/`; the original child manifest
+under `~/projects/tohru/.tmp/discord-avatars/`; the original child manifest
 and `parent-preservation.json` record their hashes and preserved location. The
 selected asset is available in a fresh clone; the ignored exploration evidence
 is local only. Child URLs and instructions below are historical handoff notes,
@@ -19,8 +19,8 @@ Ten individual original raster generations, created 2026-11-22 with the built-in
 
 ## Review
 
-- Live Needs review gallery: http://192.168.1.131:18085/
-- Square/circular comparison: http://192.168.1.131:18086/
+- Live Needs review gallery: <local gallery>
+- Square/circular comparison: <local gallery>
 - Gallery #1–#10 correspond exactly to avatar-01–avatar-10.
 - Ask the human which avatar they prefer by #id.
 - Strongest options: #3 Delighted has the clearest small-size expression; #7 Paws under chin combines a large face with a warm distinctive pose; #2 Three-quarter greeting adds a welcoming gesture while keeping the eyes legible.
@@ -39,11 +39,11 @@ All ten originals inspected individually at full size. Orca browser comparison c
 ## Preservation before cleanup
 
 Asset root on host:
-`/home/jesse/orca/workspaces/tohru/discord-avatar-designs/.tmp/discord-avatars/`
+`~/orca/workspaces/tohru/discord-avatar-designs/.tmp/discord-avatars/`
 
-Preserve this complete directory before removing this child. The required assets are the ten avatar-*.png originals, reference-165.png, prompts.json, metadata.json, gallery-batch.json, index.html, build_preview.py, README.md, preservation-manifest.json, review-01.png through review-03.png, gallery-mobile.png and gallery/ state. Tool originals also remain under /home/jesse/.codex/generated_images/01a20558-d99c-71a0-bb00-44d176b786b0/; stable copies here have identical bytes. The preservation manifest maps absolute host source paths to relative destinations and SHA-256.
+Preserve this complete directory before removing this child. The required assets are the ten avatar-*.png originals, reference-165.png, prompts.json, metadata.json, gallery-batch.json, index.html, build_preview.py, README.md, preservation-manifest.json, review-01.png through review-03.png, gallery-mobile.png and gallery/ state. Tool originals also remain under ~/.codex/generated_images/01a20558-d99c-71a0-bb00-44d176b786b0/; stable copies here have identical bytes. The preservation manifest maps absolute host source paths to relative destinations and SHA-256.
 
 Parent should copy the directory to its own .tmp/discord-avatars before child cleanup, rewrite gallery-batch.json absolute paths to the preserved parent copies, then publish with media-gallery batch in its own gallery (do not init/reset an existing parent gallery). The HTML uses relative image links and works immediately after the directory copy. Serve from the parent's reserved preview ports and give the human the new published URLs. Child URLs live only while this workspace/server remains running.
 
-Small source docs and the exact prompts are committed under docs/discord-avatar-concepts/; generated media stays untracked in .tmp. No application art, bot configuration or credentials were touched, and no Discord API operation was made.
+Small source docs and the exact prompts are committed under internal/discord-avatar-concepts/; generated media stays untracked in .tmp. No application art, bot configuration or credentials were touched, and no Discord API operation was made.
 

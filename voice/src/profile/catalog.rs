@@ -83,7 +83,8 @@ fn resolve_one(
 ) -> Result<Model, String> {
     let name = alias.as_str();
     let entry = catalog.get(name).filter(|e| e.is_object()).ok_or_else(|| {
-        "not in $MODEL_ROOT/catalog.json; add it to the host catalog and run local-models-sync"
+        "not in $MODEL_ROOT/catalog.json; add an entry for it there, or point \
+         assistant.voice_profiles.model_root at a folder whose catalog has it"
             .to_owned()
     })?;
     if entry["enabled"] == false {
@@ -98,7 +99,8 @@ fn resolve_one(
         .all(|f| !f.is_object() || f["status"] == "ready");
     if status != Some("ready") || !files_ready {
         return Err(format!(
-            "readiness is {}; run systemctl --user start local-models-sync.service on the host",
+            "readiness is {} in $MODEL_ROOT/readiness.json; finish placing its files under \
+             $MODEL_ROOT/by-name/ and mark it ready (or turn off assistant.voice_profiles.high.enabled)",
             status.unwrap_or("missing")
         ));
     }
@@ -280,7 +282,7 @@ pub(crate) mod tests {
         );
         let error = resolve(&high(json!({"asr_model":"whisper-x"})), Some(&base)).unwrap_err();
         assert_eq!(error.aliases(), "voice-tts, whisper-x");
-        assert!(error.to_string().contains("local-models-sync"));
+        assert!(error.to_string().contains("readiness.json"));
         assert!(error.to_string().contains("files missing"));
         let error = resolve(&high(json!({"tts_model":"voice-nope"})), Some(&base)).unwrap_err();
         assert!(

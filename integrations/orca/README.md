@@ -1,5 +1,10 @@
 # Test the isolated Orca task speech patch
 
+> **Maintainer tooling, not part of Tohru.** These patches and scripts target a
+> specific Orca build and are not installed by the flake, the packages or the
+> release tarballs. Nothing here is needed to run Tohru, including its default
+> `local` assistant backend.
+
 For supported one-call background status from Home, use
 [`tohru-voice-status`](../../docs/voice-status.md). It snapshots the actual owner,
 verifies the worker and calls the existing native producer with that exact
@@ -125,13 +130,13 @@ The final `desktop-voice-completion-observability.patch` (`--stage completion`) 
 
 ## Independently supervised host reload
 
-`restart-supervisor.py` separates the installed CLI launcher from the GUI executable and queues a controller plus a separate GUI systemd user unit. It never stops the persistent PTY daemon. It verifies the prepared PID/runtime/process birth, preserves the desktop/profile, supplies an explicit essential-tool PATH, and records shutdown, launch exit, ownership and readiness separately. A ready process from manual recovery does not count as an automatic launch. A failed launch gets at most one retry; an active launch with uncertain readiness is retained for inspection.
+`restart-supervisor.py` separates the installed CLI launcher from the GUI executable and queues a controller plus a separate GUI systemd user unit. It never stops the persistent PTY daemon. It verifies the prepared PID/runtime/process birth, preserves the desktop/profile, supplies an explicit essential-tool PATH (the NixOS system and per-user profiles, then `/usr/local/bin`, `/usr/bin` and `/bin`; set `TOHRU_ORCA_TRUSTED_PATH` to replace it), and records shutdown, launch exit, ownership and readiness separately. A ready process from manual recovery does not count as an automatic launch. A failed launch gets at most one retry; an active launch with uncertain readiness is retained for inspection.
 
 Prepare and rehearse without stopping the running app:
 
 ```sh
 python3 integrations/orca/restart-supervisor.py prepare \
-  --cli /etc/profiles/per-user/jesse/bin/orca-ide --output .tmp/orca-reload-plan
+  --cli "$(command -v orca-ide)" --output .tmp/orca-reload-plan
 python3 integrations/orca/restart-supervisor.py rehearse --plan .tmp/orca-reload-plan/plan.json
 python3 integrations/orca/test-restart-supervisor.py
 ```

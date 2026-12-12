@@ -38,10 +38,10 @@
 
 Development diagnostics live at absolute host paths:
 
-- `/home/jesse/orca/workspaces/tohru/pleamar-effects/.tmp/effects/compile.log`
-- `/home/jesse/orca/workspaces/tohru/pleamar-effects/.tmp/effects/compile.sh`
-- `/home/jesse/orca/workspaces/tohru/pleamar-effects/.tmp/effects/build-environment.json`
-- `/home/jesse/orca/workspaces/tohru/pleamar-effects/.tmp/effects/nix-build-dry-run.log`
+- `.tmp/effects/compile.log`
+- `.tmp/effects/compile.sh`
+- `.tmp/effects/build-environment.json`
+- `.tmp/effects/nix-build-dry-run.log`
 
 These development paths are not standalone package runtime dependencies. The
 progress log records later packaging/ABI checks and final commits. No screenshot,

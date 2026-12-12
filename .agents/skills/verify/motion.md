@@ -54,7 +54,7 @@ screen edge are skipped by the shape checks, so entrances need the reviewer's ey
 
 | Clip | Use for |
 | --- | --- |
-| `/home/jesse/projects/tohru/.tmp/integration-top-level/flight/evidence/landing-review-evidence/after/right.mp4` (sha256 `888cfa5b…`, gallery #31) | Desktop captures of flight and AFK scenes |
+| `.tmp/integration-top-level/flight/evidence/landing-review-evidence/after/right.mp4` (sha256 `888cfa5b…`, gallery #31) | Desktop captures of flight and AFK scenes |
 | Same folder: `rise.mp4` (#27, `69c43ff7…`), `wrap.mp4` (#23, `4861dc7b…`), `sweep.mp4` (#35, `551e2557…`) | Other entrances |
 
 The owner accepted these provisionally; their settle still reads as morphing. Check a reference's

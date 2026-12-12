@@ -23,7 +23,7 @@ The About Tohru popup, a 312 px glass capsule matching the information popup: a 
 
 The large number is the version's leading `major.minor` (`26.05` from `26.05 (Yarara)`), or "—". The six facts are Name (host name), Processor, Graphics, Memory, Startup disk and Configuration (the system's configuration revision). Startup disk is shown only when the device mounted at `/` is one of the reported block devices; otherwise it, like any fact the snapshot lacks, reads Unknown. The snapshot is read only when the popup opens or is refreshed.
 
-The repository line, `github.com/malinoskj2/nix`, is selectable text, not a link.
+The repository line, `github.com/malinoskj2/tohru` (Tohru's own repository), is selectable text, not a link.
 
 ## Running and tests
 

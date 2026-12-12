@@ -34,8 +34,8 @@ part AboutPopup {
         }
         text about_error { at: 39, 292; anchor: left center; width: 258; lines: 1; size: 10; family: "SF Pro Text"; color: ink_white; opacity: 60% }
 
-        text "github.com/malinoskj2/nix" { at: 28, 329; anchor: left center; size: 11.5; weight: 500; family: "SF Pro Text"; color: ink_blue; selectable: true }
-        text "System configuration" { at: 28, 344; anchor: left center; size: 10; weight: 500; family: "SF Pro Text"; color: ink_white; opacity: 60% }
+        text "github.com/malinoskj2/tohru" { at: 28, 329; anchor: left center; size: 11.5; weight: 500; family: "SF Pro Text"; color: ink_blue; selectable: true }
+        text "Tohru desktop shell" { at: 28, 344; anchor: left center; size: 10; weight: 500; family: "SF Pro Text"; color: ink_white; opacity: 60% }
         zone box about_more_hit { from: 216, 324; size: 92, 24; corner: 7; cursor: pointer; label: "More Info" }
         box { from: 216, 324; size: 92, 24; corner: 7; color: ink_white; opacity: 10% - 2% * pk + max(about_more_hit.hover * 6%, about_more_hit.pressed * 12%) }
         text "More Info" { at: 226, 336; anchor: left center; size: 12; weight: 500; family: "SF Pro Text"; color: ink_white; opacity: 92% }
