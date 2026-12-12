@@ -43,7 +43,8 @@ struct GreeterState {
     snapshot: GreeterSnapshot,
     selected_user: String,
     selected_session: String,
-    pending_client: Option<Client>,
+    /// The conversation waiting for an answer, and what kind of prompt it asked.
+    pending_client: Option<(Client, AuthMessageType)>,
     wallpaper_light: Option<bool>,
 }
 
@@ -150,6 +151,10 @@ enum AuthInput {
 
 /// Called directly from `render.rs` when the user submits a secret input while `TOHRU_GREETER=1`.
 pub fn submit_secret(mut password: String, to_render: Sender<ToRender>) {
+    if !password.is_empty() && !answers(pending_prompt(), &AuthInput::Secret(String::new())) {
+        zero(&mut password);
+        return;
+    }
     if STARTED.load(SeqCst) || password.is_empty() || CHECKING_NOW.swap(true, SeqCst) {
         zero(&mut password);
         if !STARTED.load(SeqCst) {
@@ -162,10 +167,30 @@ pub fn submit_secret(mut password: String, to_render: Sender<ToRender>) {
 
 fn submit_visible(response: Option<String>) {
     let Some(to_render) = render_tx() else { return };
+    if !answers(pending_prompt(), &AuthInput::Visible(response.as_ref().map(|_| String::new()))) {
+        return;
+    }
     if STARTED.load(SeqCst) || CHECKING_NOW.swap(true, SeqCst) {
         return;
     }
     start_worker(AuthInput::Visible(response), to_render);
+}
+
+fn pending_prompt() -> Option<AuthMessageType> {
+    state().lock().unwrap().pending_client.as_ref().map(|(_, kind)| *kind)
+}
+
+/// Whether `input` answers what greetd is waiting for: a password only a secret
+/// prompt or a new conversation, nothing only an info or error prompt, and text
+/// only a visible one. A held Return after an info prompt must not post nothing as
+/// the password greetd asks for next, nor a password answer an info prompt.
+fn answers(pending: Option<AuthMessageType>, input: &AuthInput) -> bool {
+    matches!(
+        (pending, input),
+        (None | Some(AuthMessageType::Secret), AuthInput::Secret(_))
+            | (Some(AuthMessageType::Visible), AuthInput::Visible(Some(_)))
+            | (Some(AuthMessageType::Info | AuthMessageType::Error), AuthInput::Visible(None))
+    )
 }
 
 fn start_worker(input: AuthInput, to_render: Sender<ToRender>) {
@@ -185,10 +210,17 @@ fn run_auth_round(
 ) {
     let (username, session, existing_client) = {
         let mut guard = state().lock().unwrap();
+        let pending = guard.pending_client.as_ref().map(|(_, kind)| *kind);
+        if !answers(pending, &input) {
+            drop(guard);
+            zero_input(&mut input);
+            report_state(to_render, pending.map_or(IDLE, prompt_code));
+            return;
+        }
         (
             guard.selected_user.clone(),
             guard.current_session(),
-            guard.pending_client.take(),
+            guard.pending_client.take().map(|(client, _)| client),
         )
     };
 
@@ -231,7 +263,7 @@ fn run_auth_round(
             }
             _ => {
                 zero_input(&mut input);
-                state().lock().unwrap().pending_client = Some(client);
+                state().lock().unwrap().pending_client = Some((client, AuthMessageType::Secret));
                 report_text(to_render, "greeter_prompt", auth_message);
                 report_state(to_render, PROMPT_SECRET);
             }
@@ -341,14 +373,9 @@ fn handle_response(
             auth_message_type,
             auth_message,
         }) => {
-            state().lock().unwrap().pending_client = Some(client);
+            state().lock().unwrap().pending_client = Some((client, auth_message_type));
             report_text(to_render, "greeter_prompt", auth_message);
-            let code = match auth_message_type {
-                AuthMessageType::Secret => PROMPT_SECRET,
-                AuthMessageType::Visible => PROMPT_VISIBLE,
-                AuthMessageType::Info | AuthMessageType::Error => PROMPT_INFO,
-            };
-            report_state(to_render, code);
+            report_state(to_render, prompt_code(auth_message_type));
         }
         Ok(Response::Error {
             error_type,
@@ -381,8 +408,16 @@ fn handle_response(
     }
 }
 
+fn prompt_code(kind: AuthMessageType) -> u8 {
+    match kind {
+        AuthMessageType::Secret => PROMPT_SECRET,
+        AuthMessageType::Visible => PROMPT_VISIBLE,
+        AuthMessageType::Info | AuthMessageType::Error => PROMPT_INFO,
+    }
+}
+
 fn cancel_pending() {
-    let client = state().lock().unwrap().pending_client.take();
+    let client = state().lock().unwrap().pending_client.take().map(|(client, _)| client);
     if let Some(mut client) = client {
         let _ = std::thread::Builder::new()
             .name("greeter-cancel".into())
@@ -533,8 +568,43 @@ mod tests {
         assert!(s.is_empty());
     }
 
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     #[test]
-    fn tohru_greeter_auth_round_handles_rejection_and_success() {
+    fn tohru_greeter_answers_only_the_prompt_greetd_asked() {
+        use AuthMessageType::*;
+        let secret = || AuthInput::Secret("pw".into());
+        let nothing = || AuthInput::Visible(None);
+        let text = || AuthInput::Visible(Some("123456".into()));
+        assert!(answers(None, &secret()));
+        assert!(answers(Some(Secret), &secret()));
+        assert!(!answers(Some(Info), &secret()), "a typed password does not answer an info prompt");
+        assert!(!answers(Some(Visible), &secret()));
+        assert!(answers(Some(Info), &nothing()));
+        assert!(answers(Some(Error), &nothing()));
+        assert!(!answers(Some(Secret), &nothing()), "a held Return does not post nothing as the password");
+        assert!(!answers(None, &nothing()));
+        assert!(answers(Some(Visible), &text()));
+        assert!(!answers(Some(Secret), &text()));
+        assert!(!answers(Some(Info), &text()));
+    }
+
+    #[test]
+    fn tohru_greeter_a_second_return_leaves_the_secret_prompt_pending() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        install_test_state();
+        let (c, mut server) = UnixStream::pair().unwrap();
+        server.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        state().lock().unwrap().pending_client = Some((Client::from_stream(c).unwrap(), AuthMessageType::Secret));
+        let (tx, rx) = std::sync::mpsc::channel();
+        run_auth_round(AuthInput::Visible(None), &tx, || unreachable!("no new conversation"));
+        assert!(read_frame(&mut server).is_err(), "nothing was posted to greetd");
+        assert_eq!(pending_prompt(), Some(AuthMessageType::Secret));
+        assert!(rx.try_iter().any(|e| matches!(e, ToRender::ExternalFact(n, v) if n == "greeter_auth" && v == "7")));
+        state().lock().unwrap().pending_client = None;
+    }
+
+    fn install_test_state() {
         let _ = STATE.set(Mutex::new(GreeterState {
             snapshot: GreeterSnapshot {
                 config: GreeterConfig::default(),
@@ -555,7 +625,14 @@ mod tests {
             pending_client: None,
             wallpaper_light: None,
         }));
+        state().lock().unwrap().pending_client = None;
         STARTED.store(false, SeqCst);
+    }
+
+    #[test]
+    fn tohru_greeter_auth_round_handles_rejection_and_success() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        install_test_state();
 
         let (c1, mut s1) = UnixStream::pair().unwrap();
         let server1 = std::thread::spawn(move || {

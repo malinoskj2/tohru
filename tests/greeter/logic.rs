@@ -220,6 +220,25 @@ fn multistep_pam_auth_verdicts_and_power_actions() {
         handlers['submit:password']()
         assert(#calls.visible == answered + 1, 'a password submit outside an info prompt answers nothing')
 
+        -- A double or held Return: the second one, while greetd works on the first, answers nothing
+        handlers['fact:greeter_auth'](6)
+        answered = #calls.visible
+        handlers['submit:password']()
+        handlers['fact:greeter_auth'](1)
+        handlers['submit:password']()
+        assert(#calls.visible == answered + 1, 'a Return while checking answers nothing')
+        handlers['fact:greeter_auth'](7)
+        handlers['submit:password']()
+        assert(#calls.visible == answered + 1, 'a Return at the secret prompt answers nothing')
+        assert(not fact.prompt_info and focused == 'password')
+
+        -- Typed then Return under an info prompt: the prompt continues; the native side drops the password
+        handlers['fact:greeter_auth'](6)
+        handlers['text:password']('•••')
+        answered = #calls.visible
+        handlers['submit:password']()
+        assert(#calls.visible == answered + 1 and calls.visible[#calls.visible] == '__NIL__')
+
         -- Escape cancels active prompt
         handlers['fact:greeter_auth'](6)
         handlers.key('Escape')
