@@ -1,0 +1,46 @@
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+index 64e3d78..55bf965 100644
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -463,6 +463,33 @@ struct BackdropTarget {
+     asked: std::sync::atomic::AtomicU64,
+ }
+ 
++/// The sheets whose glass went away, so the Wayland thread lets go of their captures' memory. A popup or a
++/// window closes without the Wayland thread hearing of it, and every panel opened is a new sheet: kept, each
++/// one's pool stayed in the compositor (one more file and its memory per panel opened).
++static GONE_GLASS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
++
++impl Drop for BackdropTarget {
++    fn drop(&mut self) {
++        GONE_GLASS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(self.id);
++    }
++}
++
++impl State {
++    fn forget_gone_glass(&mut self) {
++        let gone = std::mem::take(&mut *GONE_GLASS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
++        if gone.is_empty() {
++            return;
++        }
++        self.capture_buffers.retain(|(id, _), _| !gone.contains(id));
++        self.capture_hulls.retain(|id, _| !gone.contains(id));
++        for id in &gone {
++            if let Some((_, buffer)) = self.card_buffers.remove(id) {
++                buffer.destroy();
++            }
++        }
++    }
++}
++
+ /// How to know where a surface is on its monitor.
+ enum BackdropKind {
+     /// A layer: by the layer-shell rules, and if it's Hyprland, by asking it under its namespace.
+@@ -746,6 +773,7 @@ impl Dispatch2<ZwlrScreencopyFrameV1, State> for CaptureFor {
+                 self.without_us.store(bits & WITHOUT_YOU != 0, Ordering::Relaxed);
+             }
+             E::BufferDone => {
++                e.forget_gone_glass();
+                 let id = self.target.id;
+                 // On the card, if the render has made a buffer of the very size and format offered:
+                 // the compositor copies straight into it, and the processor never sees the pixels.
