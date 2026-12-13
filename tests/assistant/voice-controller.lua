@@ -254,12 +254,14 @@ assert(#written == count)
 service.line({event = "transcript", text = "Recognized words", final = false})
 assert(text.ai_transcript == "Recognized words")
 
--- The end of a voice conversation hands it to memory; she lingers after her last word, then goes.
+-- The end of a voice conversation hands it to memory and hushes her mid-speech; she lingers, then goes.
 service.line({event = "speaking", on = true, conversation = "v1"})
+service.line({event = "mouth", level = 0.4, viseme = 2})
 service.line({event = "conversation", on = false})
-assert(remembered[1] == "v1" and not fact.ai_voice_conversation and fact.ai_dragon_open and #timers == 0)
-service.line({event = "speaking", on = false, conversation = "v1"})
-assert(#timers == 1)
+assert(remembered[1] == "v1" and not fact.ai_voice_conversation and fact.ai_dragon_open)
+assert(written[#written].message.cmd == "hush" and not fact.ai_speaking and fact.ai_mouth == 0 and #timers == 1)
+service.line({event = "speaking", on = false, interrupted = true, generation = turn, conversation = "v1"})
+assert(not fact.ai_speaking and #timers == 1)
 service.line({event = "speaking", on = true, conversation = "v1"})
 timers[1]()
 assert(fact.ai_dragon_open)
