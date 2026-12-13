@@ -141,6 +141,7 @@ return function(full_body, landing_frames, turn)
     local DRIFT = {"left_glide", "rising_bank", "belly_hover", "long_hover"}
 
     local function next_posture(settling)
+        if reduced then return end
         local source = mode == "listening" and WAIT or mode == "thinking" and THINK or REST
         -- A spacious drift is occasional; it is followed by a longer quiet hold.
         if mode == "neutral" and not settling and math.random() < 0.18 then source = DRIFT end
