@@ -327,9 +327,8 @@ type Sound = (u8, f64);
 const VOWELS: &str = "aɑæʌɐeɛəɜɚᵻᵊɘiɪyoɔɒuʊAIOWY";
 /// A vowel under secondary stress, relative to one under primary stress.
 const SECONDARY: f64 = 0.65;
-/// A consonant directly before a vowel, relative to the same consonant before another consonant
-/// or a pause: eSpeak, like speech, shortens onsets and holds codas, and a word-final consonant
-/// before a word-initial vowel ("am I", "put it") is spoken as the next syllable's onset.
+/// A consonant that opens a syllable, directly before its vowel, relative to the same consonant
+/// elsewhere: eSpeak, like speech, shortens onsets and holds codas.
 const ONSET: f64 = 0.75;
 
 /// How strongly the next vowel is stressed, from the mark eSpeak and Misaki put before it.
@@ -370,7 +369,7 @@ fn sound(c: char, stress: Stress, glide: bool) -> Option<Sound> {
     Some((mouth, length))
 }
 
-/// How much shorter a consonant is directly before a vowel. The
+/// How much shorter a consonant is when it opens a syllable, directly before its vowel. The
 /// lengths of /b p/ are already their brief opening closures.
 fn opening(c: char) -> f64 {
     if matches!(c, 'b' | 'p') { 1. } else { ONSET }
@@ -469,8 +468,7 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
         }
     };
     // `vowel`: the last symbol was a vowel, so the next one is a glide. `consonant`: the last
-    // sound in the clause, if a consonant, which a following vowel makes an onset, even across
-    // a word boundary.
+    // sound in the clause, if a consonant, which a following vowel makes an onset.
     let (mut stress, mut vowel, mut consonant, mut nucleus) = (Stress::None, false, None, None);
     for c in phonemes.chars() {
         let clause = clauses.last_mut().unwrap();
