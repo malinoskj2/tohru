@@ -90,6 +90,10 @@ jobs:
           revision=$(sed -n 's/.*"revision": "\([0-9a-f]*\)".*/\1/p' runtime/pleamar/pin.json)
           grep -qx "_pleamar_rev=$revision" packaging/arch/PKGBUILD ||
             { echo "::error::packaging/arch/PKGBUILD does not use the pinned Pleamar $revision"; exit 1; }
+          sri=$(sed -n 's/.*"hash": "sha256-\([^"]*\)".*/\1/p' runtime/pleamar/pin.json)
+          sha256=$(printf '%s' "$sri" | base64 -d | od -An -v -tx1 | tr -d ' \n')
+          { [[ ${#sha256} == 64 ]] && grep -q "'$sha256'" packaging/arch/PKGBUILD; } ||
+            { echo "::error::packaging/arch/PKGBUILD does not use the pinned Pleamar sha256 ${sha256:-(unreadable hash)}"; exit 1; }
           version=$(cat VERSION)
           sed "s/^_version=.*/_version=$version/" packaging/arch/PKGBUILD > "$build/PKGBUILD"
           # makepkg uses a source file that is already present instead of downloading the tag.
