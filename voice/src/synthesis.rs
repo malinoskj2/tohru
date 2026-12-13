@@ -289,7 +289,7 @@ impl Engine {
         )?;
         let (rate, samples) = espeak_pcm(bytes)?;
         let phonemes = espeak_phonemes(text, &settings.voice, wpm, pitch);
-        let timeline = timeline(&samples, rate, &phonemes);
+        let timeline = espeak_timeline(&samples, rate, &phonemes);
         Ok(Clip {
             samples,
             rate,
@@ -326,6 +326,7 @@ type Sound = (u8, f64, Kind);
 
 /// How a sound shows in the audio, for aligning sounds to it.
 #[derive(Clone, Copy, PartialEq)]
+#[repr(usize)]
 enum Kind {
     Vowel,
     LipStop,
@@ -339,6 +340,18 @@ enum Kind {
 }
 
 impl Kind {
+    /// Every kind, in declaration order, so `kind as usize` indexes it.
+    const ALL: [Self; 8] = [
+        Self::Vowel,
+        Self::LipStop,
+        Self::LipNasal,
+        Self::Nasal,
+        Self::Stop,
+        Self::Liquid,
+        Self::Other,
+        Self::Closure,
+    ];
+
     fn of(c: char) -> Self {
         match c {
             c if VOWELS.contains(c) => Self::Vowel,
@@ -469,6 +482,21 @@ fn matched_breaks(
 /// break in the phonemes (eSpeak's line breaks, or punctuation) takes one of the longest
 /// silences, so a pause never drags the sounds around it out of step.
 pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
+    mouth_timeline(samples, rate, phonemes, false)
+}
+
+/// [`timeline`] for eSpeak's own audio, with each clause's sounds aligned to where its audio
+/// shows them. Only eSpeak's voice has measured frame statistics; other voices keep the spread.
+pub fn espeak_timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
+    mouth_timeline(samples, rate, phonemes, true)
+}
+
+fn mouth_timeline(
+    samples: &[f32],
+    rate: u32,
+    phonemes: &str,
+    aligned: bool,
+) -> Vec<(f64, f64, u8)> {
     const PAUSE_FRAMES: usize = 8;
     // How far a silence may sit from where a clause break is expected and still be its pause.
     const PAUSE_REACH: f64 = 0.25;
@@ -557,9 +585,13 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
     }
     groups.last_mut().unwrap().1 = last + 1;
 
-    // Within each stretch, the sounds follow the audio: a stop's closure, a nasal's murmur and
-    // a vowel's loudness pull each sound's edges to where it is heard.
-    let frames = features(samples, rate, step);
+    // With `aligned`, the sounds in each stretch follow the audio: a stop's closure, a nasal's
+    // murmur and a vowel's loudness pull each sound's edges to where it is heard.
+    let frames = if aligned {
+        features(samples, rate, step)
+    } else {
+        Vec::new()
+    };
     let mut spans: Vec<(f64, f64, u8)> = Vec::new();
     for (from, to, sounds) in groups {
         let total = sounds.iter().map(|s| s.1).sum::<f64>();
@@ -569,7 +601,10 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
             Some(last) if last.2 == mouth && touches(last.1, a) => last.1 = b,
             _ => spans.push((a, b, mouth)),
         };
-        if let Some(aligned) = align(&sounds, &expected, &frames[from..to]) {
+        if let Some(aligned) = aligned
+            .then(|| align(&sounds, &expected, &frames[from..to]))
+            .flatten()
+        {
             let mut at = from;
             for (mouth, length) in aligned {
                 push(seconds(at), seconds(at + length), mouth);
@@ -650,41 +685,46 @@ fn features(samples: &[f32], rate: u32, step: usize) -> Vec<[f64; 3]> {
 }
 
 /// The frames each sound takes across `frames`, with its mouth: the segmentation that best fits
-/// how each frame sounds while keeping lengths near `expected`, with a closure of up to 250 ms
-/// before each stop after the first sound and at most 800 ms for any sound. Each sound's end
-/// stays within half a second of where `expected` puts it, so time and memory grow only
-/// linearly with the stretch. `None` when no such segmentation exists.
+/// how each frame sounds while keeping lengths near `expected`. A stop after the first sound
+/// may close first: up to 250 ms keeping the mouth before it, or before /b p/ up to half the
+/// seal's expected length with the lips already closed. A lip seal takes at most 1.5 times its
+/// expected length and any sound at most 800 ms. Each sound's end stays within half a second of
+/// where `expected` puts it, so time and memory grow only linearly with the stretch. `None`
+/// when no such segmentation exists.
 fn align(sounds: &[Sound], expected: &[f64], frames: &[[f64; 3]]) -> Option<Vec<(u8, usize)>> {
     const STRAY: f64 = 16.;
     const BAND: f64 = 50.;
     const CLOSURE_FRAMES: usize = 25;
     const LONGEST_FRAMES: usize = 80;
-    const KINDS: [Kind; 8] = [
-        Kind::Vowel,
-        Kind::LipStop,
-        Kind::LipNasal,
-        Kind::Nasal,
-        Kind::Stop,
-        Kind::Liquid,
-        Kind::Other,
-        Kind::Closure,
-    ];
-    // (mouth, kind, expected frames), with a closure before every stop but the first sound.
-    let mut steps: Vec<(u8, Kind, f64)> = Vec::new();
-    for (i, (&(mouth, _, kind), &length)) in sounds.iter().zip(expected).enumerate() {
-        if i > 0 && matches!(kind, Kind::LipStop | Kind::Stop) {
-            steps.push((sounds[i - 1].0, Kind::Closure, 0.));
-        }
-        steps.push((mouth, kind, length.max(0.5)));
-    }
-    let (n, f) = (steps.len(), frames.len());
-    if sounds.is_empty() || sounds.len() > f {
+    // A lip seal may stretch only this far past its expected length, and the closure before
+    // /b p/, which shows closed lips, this share of it, so a seal never swallows a vowel the
+    // audio gives no cue to end it before.
+    const SEAL_STRETCH: f64 = 1.5;
+    const LIP_CLOSURE: f64 = 0.5;
+    if sounds.is_empty() || sounds.len() > frames.len() {
         return None;
     }
-    let index = |kind: Kind| KINDS.iter().position(|k| *k == kind).unwrap();
-    let mut sums = vec![[0.; KINDS.len()]; f + 1];
+    // (mouth, kind, expected frames, most frames), with a closure before every stop but the
+    // first sound.
+    let mut steps: Vec<(u8, Kind, f64, usize)> = Vec::new();
+    for (i, (&(mouth, _, kind), &length)) in sounds.iter().zip(expected).enumerate() {
+        let length = length.max(0.5);
+        let most = |share: f64| (length * share).ceil() as usize;
+        if i > 0 && kind == Kind::LipStop {
+            steps.push((1, Kind::Closure, 0., most(LIP_CLOSURE)));
+        } else if i > 0 && kind == Kind::Stop {
+            steps.push((sounds[i - 1].0, Kind::Closure, 0., CLOSURE_FRAMES));
+        }
+        let longest = match kind {
+            Kind::LipStop | Kind::LipNasal => most(SEAL_STRETCH),
+            _ => most(3.) + 2,
+        };
+        steps.push((mouth, kind, length, longest.clamp(1, LONGEST_FRAMES)));
+    }
+    let (n, f) = (steps.len(), frames.len());
+    let mut sums = vec![[0.; Kind::ALL.len()]; f + 1];
     for t in 0..f {
-        for (k, kind) in KINDS.iter().enumerate() {
+        for (k, kind) in Kind::ALL.iter().enumerate() {
             sums[t + 1][k] = sums[t][k] + kind.cost(&frames[t]);
         }
     }
@@ -699,15 +739,11 @@ fn align(sounds: &[Sound], expected: &[f64], frames: &[[f64; 3]]) -> Option<Vec<
     };
     let mut due = 0.;
     for i in 1..=n {
-        let (_, kind, length) = steps[i - 1];
+        let (_, kind, length, longest) = steps[i - 1];
         let closure = kind == Kind::Closure;
         due += length;
-        let k = index(kind);
-        let (shortest, longest) = if closure {
-            (0, CLOSURE_FRAMES)
-        } else {
-            (1, ((length * 3.).ceil() as usize + 2).min(LONGEST_FRAMES))
-        };
+        let k = kind as usize;
+        let shortest = usize::from(!closure);
         let lo = ((due - BAND).max(0.) as usize).min(f);
         let hi = ((due + BAND).min(f as f64) as usize).max(lo);
         let row = (lo..=hi)
@@ -804,8 +840,7 @@ mod tests {
         // "pˈɑː" for 0.3 s, a 0.4 s pause, then "mˈiː" for 0.3 s.
         let audio = voiced(&[(0.1, 0.4), (0.8, 1.1)], 1.2);
         let spans = timeline(&audio, 24000, "pˈɑː\nmˈiː");
-        let starts: Vec<f64> = seals(&spans).iter().map(|s| s.0).collect();
-        assert_eq!(starts, [100., 800.]);
+        assert_eq!(seals(&spans), [(100., 143.), (800., 888.)]);
         assert!(spans.iter().all(|s| s.1 <= 0.4 || s.0 >= 0.8), "{spans:?}");
     }
 
@@ -827,20 +862,84 @@ mod tests {
         assert!(spans.iter().any(|s| s.2 == 2 && s.1 < 0.6), "{spans:?}");
     }
 
+    /// Audio from `(from, to, vowel)` pieces: a loud voice with formant partials for a vowel,
+    /// a quiet low murmur for a lip seal, silence elsewhere.
+    fn voice(pieces: &[(f64, f64, bool)], length: f64) -> Vec<f32> {
+        let sine = |t: f64, hz: f64| (t * 2. * std::f64::consts::PI * hz).sin() as f32;
+        (0..(length * 24000.) as usize)
+            .map(|i| {
+                let t = i as f64 / 24000.;
+                match pieces.iter().find(|(a, b, _)| (*a..*b).contains(&t)) {
+                    Some((_, _, true)) => {
+                        0.1 * sine(t, 180.) + 0.15 * sine(t, 720.) + 0.1 * sine(t, 1260.)
+                    }
+                    Some((_, _, false)) => 0.04 * sine(t, 120.),
+                    None => 0.,
+                }
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_lip_seal_starts_at_the_burst_after_its_closure() {
+    fn an_espeak_clause_break_takes_the_pause_and_seals_end_where_the_audio_opens() {
+        // /p/ 0.10-0.13 then its vowel; a 0.4 s pause; /m/ murmur 0.80-0.86 then its vowel.
+        let audio = voice(
+            &[
+                (0.10, 0.13, false),
+                (0.13, 0.40, true),
+                (0.80, 0.86, false),
+                (0.86, 1.10, true),
+            ],
+            1.2,
+        );
+        let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː");
+        let seals = seals(&spans);
+        assert_eq!(seals.len(), 2, "{spans:?}");
+        assert_eq!((seals[0].0, seals[1].0), (100., 800.), "{spans:?}");
+        assert!((120. ..=150.).contains(&seals[0].1), "{spans:?}");
+        assert!((850. ..=880.).contains(&seals[1].1), "{spans:?}");
+        assert!(spans.iter().all(|s| s.1 <= 0.4 || s.0 >= 0.8), "{spans:?}");
+    }
+
+    #[test]
+    fn an_espeak_lip_seal_closes_through_its_closure_after_a_long_vowel() {
         // A long vowel, a 50 ms closure, a quiet low 40 ms release, then a short vowel: an even
         // spread would seal well before the closure.
-        let tone = |t: f32, hz: f32| (t * 2. * std::f32::consts::PI * hz).sin();
-        let audio: Vec<f32> = (0..24000)
-            .map(|i| match i as f32 / 24000. {
-                t if (0.1..0.6).contains(&t) || (0.69..0.85).contains(&t) => 0.3 * tone(t, 180.),
-                t if (0.65..0.69).contains(&t) => 0.04 * tone(t, 120.),
-                _ => 0.,
-            })
-            .collect();
-        let seal = seals(&timeline(&audio, 24000, "ˈɑːpɑ"))[0];
-        assert!((630. ..=670.).contains(&seal.0), "{seal:?}");
+        let audio = voice(
+            &[(0.1, 0.6, true), (0.65, 0.69, false), (0.69, 0.85, true)],
+            1.,
+        );
+        let seal = seals(&espeak_timeline(&audio, 24000, "ˈɑːpɑ"))[0];
+        assert!((600. ..=660.).contains(&seal.0), "{seal:?}");
+        assert!((670. ..=710.).contains(&seal.1), "{seal:?}");
+    }
+
+    #[test]
+    fn an_espeak_lip_seal_stays_near_its_spread_length_without_cues() {
+        // The spread gives /p/ 43 ms and /m/ 88 ms here; audio with no cues may stretch neither
+        // past twice that.
+        let span = |t: f64| (0.1..0.4).contains(&t) || (0.8..1.1).contains(&t);
+        type Wave = fn(f64) -> f32;
+        let inputs: [(&str, Wave); 3] = [
+            ("constant", |_| 0.1),
+            (
+                "square",
+                |t| if (t * 180.).fract() < 0.5 { 0.1 } else { -0.1 },
+            ),
+            ("tone", |t| {
+                0.3 * (t * 2. * std::f64::consts::PI * 180.).sin() as f32
+            }),
+        ];
+        for (name, wave) in inputs {
+            let audio: Vec<f32> = (0..28800)
+                .map(|i| i as f64 / 24000.)
+                .map(|t| if span(t) { wave(t) } else { 0. })
+                .collect();
+            let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː");
+            let lengths: Vec<f64> = seals(&spans).iter().map(|s| s.1 - s.0).collect();
+            assert_eq!(lengths.len(), 2, "{name}: {spans:?}");
+            assert!(lengths[0] <= 86. && lengths[1] <= 176., "{name}: {spans:?}");
+        }
     }
 
     #[test]
