@@ -339,6 +339,15 @@ enum Kind {
     Closure,
 }
 
+// `Kind::ALL[kind as usize]` must be `kind`, so the frame costs index the right statistics.
+const _: () = {
+    let mut i = 0;
+    while i < Kind::ALL.len() {
+        assert!(Kind::ALL[i] as usize == i);
+        i += 1;
+    }
+};
+
 impl Kind {
     /// Every kind, in declaration order, so `kind as usize` indexes it.
     const ALL: [Self; 8] = [
