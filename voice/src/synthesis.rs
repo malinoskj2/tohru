@@ -276,6 +276,13 @@ const DURATIONS: &str = "/encoder/Gather_output_0";
 /// Kokoro's decoder writes 600 samples at 24 kHz for each frame of a token's duration.
 const KOKORO_FRAME: f64 = 600. / 24000.;
 
+/// How far Kokoro's audio runs ahead of its duration frames, at every speed: shifted by this, its
+/// vowel tokens hold the loudest, most periodic audio and its voiceless stops the quietest.
+const KOKORO_LEAD: f64 = 2. * KOKORO_FRAME;
+
+/// How far before its token the first shape may open to meet the audio's onset.
+const FIRST_REACH: f64 = 0.25;
+
 /// Adds Kokoro's per-token durations to `model`, an ONNX model's bytes, as a graph output. A
 /// protobuf message that appears twice merges, so a trailing graph holding only that output
 /// joins the model's own graph.
@@ -298,8 +305,9 @@ fn add_durations(model: &mut Vec<u8>) {
 }
 
 /// Mouth shapes over `samples`, from the frames Kokoro gave each token of `phonemes`,
-/// `durations`, padding included. Every sound starts where its token does; a stress mark, length
-/// mark or word space holds the shape before it, as Kokoro gives them time the spread never did.
+/// `durations`, padding included, moved [`KOKORO_LEAD`] earlier to where it is heard. Every sound
+/// starts where its token does, and a stressed vowel where its stress mark does, as Kokoro voices
+/// the vowel through the mark; a length mark or word space holds the shape before it.
 /// Kokoro lays a pause on the sound before it, so the shape before a clause break or the end
 /// closes where its audio goes quiet, and a clause break long enough to show rests the mouth.
 /// `None` when the durations do not fit the phonemes.
@@ -329,29 +337,44 @@ fn kokoro_timeline(
             .map_or(span.0, |k| (k + 1) as f64 * frame);
         span.1 = heard.max(span.0 + 1. / 30.).min(span.1);
     };
+    let at = |frames: i64| (frames as f64 * KOKORO_FRAME - KOKORO_LEAD).clamp(0., length);
     let mut spans: Vec<(f64, f64, u8)> = Vec::new();
-    let mut at = durations[0] as f64 * KOKORO_FRAME;
-    for (&c, &frames) in chars.iter().zip(&durations[1..]) {
-        let end = (at + frames as f64 * KOKORO_FRAME).min(length);
+    let mut frames = durations[0];
+    let mut stress: Option<f64> = None;
+    for (&c, &count) in chars.iter().zip(&durations[1..]) {
+        let (start, end) = (at(frames), at(frames + count));
+        frames += count;
+        if "ˈˌ".contains(c) {
+            stress.get_or_insert(start);
+            continue;
+        }
+        let start = stress.take().unwrap_or(start);
         let pause = c == '\n' || ",.;:!?—…".contains(c);
-        if pause && let Some(last) = spans.last_mut().filter(|last| touches(last.1, at)) {
+        if pause && let Some(last) = spans.last_mut().filter(|last| touches(last.1, start)) {
             close(last);
         }
-        if end > at {
-            let rest = pause && end - at >= 2. / 30.;
+        if end > start {
+            let rest = pause && end - start >= 2. / 30.;
             match (sound(c, false, false), spans.last_mut()) {
-                (Some((mouth, ..)), Some(last)) if last.2 == mouth && touches(last.1, at) => {
+                (Some((mouth, ..)), Some(last)) if last.2 == mouth && touches(last.1, start) => {
                     last.1 = end;
                 }
-                (Some((mouth, ..)), _) => spans.push((at, end, mouth)),
-                (None, Some(last)) if !rest && touches(last.1, at) => last.1 = end,
+                (Some((mouth, ..)), _) => spans.push((start, end, mouth)),
+                (None, Some(last)) if !rest && touches(last.1, start) => last.1 = end,
                 (None, _) => {}
             }
         }
-        at = end;
     }
     if let Some(last) = spans.last_mut() {
         close(last);
+    }
+    // Kokoro's leading padding often runs past where the first sound is already heard, more so
+    // when it speaks slowly; the first shape opens with the audio.
+    if let (Some(first), Some(heard)) = (spans.first_mut(), loud.iter().position(|l| *l)) {
+        let heard = heard as f64 * frame;
+        if heard < first.0 && first.0 - heard <= FIRST_REACH {
+            first.0 = heard;
+        }
     }
     Some(hold(spans))
 }
@@ -1269,19 +1292,19 @@ mod tests {
         vec![0.5; (seconds * 24000.) as usize]
     }
 
-    #[test]
-    fn a_kokoro_shape_before_a_pause_closes_where_its_audio_goes_quiet() {
-        let mut samples = heard(0.2);
-        samples.resize(12000, 0.);
-        let spans = kokoro_timeline("ta.", &[0, 4, 12, 4, 0], &samples, 24000).unwrap();
-        assert!(near(&spans, &[(0., 0.1, 4), (0.1, 0.2, 2)]), "{spans:?}");
-        let mut samples = heard(0.1);
-        samples.resize(12000, 0.);
-        let spans = kokoro_timeline("at.", &[0, 4, 8, 2, 0], &samples, 24000).unwrap();
-        assert!(
-            near(&spans, &[(0., 0.1, 2), (0.1, 0.1 + 1. / 30., 4)]),
-            "{spans:?}"
-        );
+    /// `heard` after `quiet` seconds of silence.
+    fn heard_after(quiet: f64, seconds: f64) -> Vec<f32> {
+        let mut samples = vec![0.; (quiet * 24000.) as usize];
+        samples.extend(heard(seconds - quiet));
+        samples
+    }
+
+    /// [`kokoro_timeline`] with the padding lengthened by Kokoro's lead, so the times expected
+    /// are those of the tokens as written.
+    fn kokoro(phonemes: &str, durations: &[i64], samples: &[f32]) -> Vec<(f64, f64, u8)> {
+        let mut durations = durations.to_vec();
+        durations[0] += (KOKORO_LEAD / KOKORO_FRAME).round() as i64;
+        kokoro_timeline(phonemes, &durations, samples, 24000).unwrap()
     }
 
     fn near(spans: &[(f64, f64, u8)], expected: &[(f64, f64, u8)]) -> bool {
@@ -1293,12 +1316,51 @@ mod tests {
     }
 
     #[test]
-    fn a_kokoro_sound_starts_where_its_token_does_after_stress_and_word_spaces() {
-        let spans =
-            kokoro_timeline("tˈa sa", &[0, 2, 3, 4, 4, 3, 4, 0], &heard(1.), 24000).unwrap();
+    fn a_kokoro_token_is_heard_two_frames_before_its_durations_place_it() {
+        let spans = kokoro_timeline("ma", &[4, 4, 4, 0], &heard_after(0.05, 1.), 24000).unwrap();
+        assert!(
+            near(&spans, &[(0.05, 0.15, 1), (0.15, 0.25, 2)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn an_opening_vowel_opens_with_the_audio_before_its_padding_ends() {
+        // At slow speeds Kokoro's padding runs on after the first vowel is already heard.
+        let spans = kokoro("ˌIb", &[18, 3, 4, 2, 0], &heard_after(0.3, 1.));
+        assert!(
+            near(&spans, &[(0.3, 0.625, 2), (0.625, 0.675, 1)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn a_first_shape_reaches_back_only_a_little_for_the_audio() {
+        let spans = kokoro("a", &[24, 4, 0], &heard(1.));
+        assert!(near(&spans, &[(0.6, 0.7, 2)]), "{spans:?}");
+    }
+
+    #[test]
+    fn a_kokoro_shape_before_a_pause_closes_where_its_audio_goes_quiet() {
+        let mut samples = heard(0.2);
+        samples.resize(12000, 0.);
+        let spans = kokoro("ta.", &[0, 4, 12, 4, 0], &samples);
+        assert!(near(&spans, &[(0., 0.1, 4), (0.1, 0.2, 2)]), "{spans:?}");
+        let mut samples = heard(0.1);
+        samples.resize(12000, 0.);
+        let spans = kokoro("at.", &[0, 4, 8, 2, 0], &samples);
+        assert!(
+            near(&spans, &[(0., 0.1, 2), (0.1, 0.1 + 1. / 30., 4)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn a_kokoro_stressed_vowel_starts_at_its_stress_mark_and_a_word_space_holds() {
+        let spans = kokoro("tˈa sa", &[0, 2, 3, 4, 4, 3, 4, 0], &heard(1.));
         let expected = [
-            (0., 0.125, 4),
-            (0.125, 0.325, 2),
+            (0., 0.05, 4),
+            (0.05, 0.325, 2),
             (0.325, 0.4, 4),
             (0.4, 0.5, 2),
         ];
@@ -1306,32 +1368,32 @@ mod tests {
     }
 
     #[test]
-    fn a_kokoro_stress_mark_holds_a_lip_seal_until_its_vowel() {
-        let spans = kokoro_timeline("mˈa", &[2, 4, 3, 6, 2], &heard(1.), 24000).unwrap();
+    fn a_kokoro_lip_seal_opens_into_its_stressed_vowel_at_the_stress_mark() {
+        let spans = kokoro("mˈa", &[2, 4, 3, 6, 2], &heard_after(0.05, 1.));
         assert!(
-            near(&spans, &[(0.05, 0.225, 1), (0.225, 0.375, 2)]),
+            near(&spans, &[(0.05, 0.15, 1), (0.15, 0.375, 2)]),
             "{spans:?}"
         );
     }
 
     #[test]
     fn a_long_kokoro_clause_break_rests_and_a_short_one_holds() {
-        let long = kokoro_timeline("a,a", &[0, 4, 4, 4, 0], &heard(1.), 24000).unwrap();
+        let long = kokoro("a,a", &[0, 4, 4, 4, 0], &heard(1.));
         assert!(near(&long, &[(0., 0.1, 2), (0.2, 0.3, 2)]), "{long:?}");
-        let short = kokoro_timeline("a,a", &[0, 4, 2, 4, 0], &heard(1.), 24000).unwrap();
+        let short = kokoro("a,a", &[0, 4, 2, 4, 0], &heard(1.));
         assert!(near(&short, &[(0., 0.25, 2)]), "{short:?}");
     }
 
     #[test]
     fn a_kokoro_sound_shorter_than_a_packet_is_held_but_a_lip_seal_stays() {
-        let spans = kokoro_timeline("atpa", &[0, 4, 1, 1, 4, 0], &heard(1.), 24000).unwrap();
+        let spans = kokoro("atpa", &[0, 4, 1, 1, 4, 0], &heard(1.));
         let expected = [(0., 0.125, 2), (0.125, 0.15, 1), (0.15, 0.25, 2)];
         assert!(near(&spans, &expected), "{spans:?}");
     }
 
     #[test]
     fn a_short_kokoro_sound_after_a_lip_seal_joins_the_next_shape() {
-        let spans = kokoro_timeline("pta", &[0, 2, 1, 4, 0], &heard(1.), 24000).unwrap();
+        let spans = kokoro("pta", &[0, 2, 1, 4, 0], &heard(1.));
         assert!(
             near(&spans, &[(0., 0.05, 1), (0.05, 0.175, 2)]),
             "{spans:?}"
@@ -1339,8 +1401,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stressed_vowel_between_lip_seals_keeps_its_stress_time() {
+        // "pˈʌmp": Kokoro gives the stress mark more frames than the vowel itself.
+        let spans = kokoro("pˈʌmp", &[0, 2, 2, 1, 2, 2, 0], &heard(1.));
+        assert!(
+            near(
+                &spans,
+                &[(0., 0.05, 1), (0.05, 0.125, 2), (0.125, 0.225, 1)]
+            ),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
     fn kokoro_timing_stops_at_the_end_of_the_audio() {
-        let spans = kokoro_timeline("ma", &[0, 4, 40, 0], &heard(0.5), 24000).unwrap();
+        let spans = kokoro("ma", &[0, 4, 40, 0], &heard(0.5));
         assert!(near(&spans, &[(0., 0.1, 1), (0.1, 0.5, 2)]), "{spans:?}");
     }
 
