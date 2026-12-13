@@ -212,6 +212,20 @@ pub fn zero(text: &mut String) {
     }
 }
 
+/// Gives a password field room for `more` bytes before it is written in, so that
+/// growing it never leaves the old buffer to the allocator unzeroed: a buffer too
+/// small is copied once into a roomy one and zeroed.
+pub fn make_room(text: &mut String, more: usize) {
+    let need = text.len().saturating_add(more);
+    if text.capacity() >= need.max(512) {
+        return;
+    }
+    let mut roomy = String::with_capacity(need.max(1024).next_power_of_two());
+    roomy.push_str(text);
+    zero(text);
+    *text = roomy;
+}
+
 /// While a lock or the greeter guards passwords, the copies the drawing keeps of
 /// the texts are zeroed before they are overwritten or let go.
 pub fn zero_copies(texts: &mut [String]) {
