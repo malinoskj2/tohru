@@ -325,25 +325,11 @@ pub fn espeak_phonemes(text: &str, voice: &str, wpm: i32, pitch: i32) -> String 
 type Sound = (u8, f64);
 
 const VOWELS: &str = "aɑæʌɐeɛəɜɚᵻᵊɘiɪyoɔɒuʊAIOWY";
-/// A vowel under secondary stress, relative to one under primary stress.
-const SECONDARY: f64 = 0.65;
-/// A consonant that opens a syllable, directly before its vowel, relative to the same consonant
-/// elsewhere: eSpeak, like speech, shortens onsets and holds codas.
-const ONSET: f64 = 0.75;
-
-/// How strongly the next vowel is stressed, from the mark eSpeak and Misaki put before it.
-#[derive(Clone, Copy, PartialEq)]
-enum Stress {
-    None,
-    Secondary,
-    Primary,
-}
 
 /// The mouth shape and relative length of one IPA symbol, if it is a sound. Lengths are
 /// relative to a stressed vowel, from eSpeak's own phone durations: lips seal only briefly for
-/// /b p/, a secondary stress takes about two thirds of a primary one, an unstressed vowel about
-/// half and a diphthong's glide a third.
-fn sound(c: char, stress: Stress, glide: bool) -> Option<Sound> {
+/// /b p/, unstressed vowels take about half a stressed one and a diphthong's glide a third.
+fn sound(c: char, stressed: bool, glide: bool) -> Option<Sound> {
     let mouth = match c {
         'm' | 'b' | 'p' | 'ɱ' => 1,
         'f' | 'v' => 7,
@@ -356,23 +342,14 @@ fn sound(c: char, stress: Stress, glide: bool) -> Option<Sound> {
     };
     let length = match c {
         c if VOWELS.contains(c) && glide => 0.3,
-        c if VOWELS.contains(c) => match stress {
-            Stress::Primary => 1.,
-            Stress::Secondary => SECONDARY,
-            Stress::None => 0.52,
-        },
+        c if VOWELS.contains(c) && stressed => 1.,
+        c if VOWELS.contains(c) => 0.52,
         'm' | 'ɱ' | 'n' | 'ŋ' => 0.8,
         'b' | 'p' => 0.32,
         't' | 'd' | 'k' | 'g' | 'ɡ' | 'ɾ' | 'ʔ' => 0.36,
         _ => 0.54,
     };
     Some((mouth, length))
-}
-
-/// How much shorter a consonant is when it opens a syllable, directly before its vowel. The
-/// lengths of /b p/ are already their brief opening closures.
-fn opening(c: char) -> f64 {
-    if matches!(c, 'b' | 'p') { 1. } else { ONSET }
 }
 
 /// Whether two times are the same boundary.
@@ -467,41 +444,25 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
                 .for_each(|(_, w)| *w *= 1.3);
         }
     };
-    // `vowel`: the last symbol was a vowel, so the next one is a glide. `consonant`: the last
-    // sound in the clause, if a consonant, which a following vowel makes an onset.
-    let (mut stress, mut vowel, mut consonant, mut nucleus) = (Stress::None, false, None, None);
+    let (mut stressed, mut vowel, mut nucleus) = (false, false, None);
     for c in phonemes.chars() {
         let clause = clauses.last_mut().unwrap();
-        if c == 'ˈ' {
-            stress = Stress::Primary;
-        } else if c == 'ˌ' {
-            stress = Stress::Secondary;
+        if "ˈˌ".contains(c) {
+            stressed = true;
         } else if "ːˑ".contains(c) {
             if let Some((_, w)) = clause.last_mut() {
                 *w += 0.25;
             }
-        } else if let Some(sound) = sound(c, stress, vowel) {
-            let is_vowel = VOWELS.contains(c);
-            if is_vowel
-                && !vowel
-                && let Some(onset) = consonant
-                && let Some((_, w)) = clause.last_mut()
-            {
-                *w *= opening(onset);
-            }
-            vowel = is_vowel;
-            consonant = (!is_vowel).then_some(c);
-            if vowel && stress != Stress::None {
+        } else if let Some(sound) = sound(c, stressed, vowel) {
+            vowel = VOWELS.contains(c);
+            if vowel && stressed {
                 nucleus = Some(clause.len());
             }
-            if vowel {
-                stress = Stress::None;
-            }
+            stressed &= !vowel;
             clause.push(sound);
         } else {
             vowel = false;
             if (c == '\n' || ",.;:!?—…".contains(c)) && !clause.is_empty() {
-                consonant = None;
                 lengthen(clause, nucleus.take());
                 clauses.push(Vec::new());
             }
@@ -645,7 +606,7 @@ mod tests {
         // "pˈɑː" for 0.3 s, a 0.4 s pause, then "mˈiː" for 0.3 s.
         let audio = voiced(&[(0.1, 0.4), (0.8, 1.1)], 1.2);
         let spans = timeline(&audio, 24000, "pˈɑː\nmˈiː");
-        assert_eq!(seals(&spans), [(100., 143.), (800., 871.)]);
+        assert_eq!(seals(&spans), [(100., 143.), (800., 888.)]);
         assert!(spans.iter().all(|s| s.1 <= 0.4 || s.0 >= 0.8), "{spans:?}");
     }
 
@@ -684,30 +645,6 @@ mod tests {
         let spans = timeline(&audio, 24000, "ˈɑːpə");
         let length = |m: u8| spans.iter().find(|s| s.2 == m).map(|s| s.1 - s.0).unwrap();
         assert!(length(2) > 2. * length(3), "{spans:?}");
-    }
-
-    #[test]
-    fn a_consonant_opening_a_syllable_is_shorter_than_one_closing_it() {
-        let audio = voiced(&[(0.0, 1.0)], 1.0);
-        let seal = |phonemes: &str| {
-            let spans = timeline(&audio, 24000, phonemes);
-            spans.iter().find(|s| s.2 == 1).map(|s| s.1 - s.0).unwrap()
-        };
-        let (closing, opening) = (seal("ˈɑːm tˈɑː"), seal("ˈɑːt mˈɑː"));
-        assert!(closing > 1.2 * opening, "{closing} {opening}");
-    }
-
-    #[test]
-    fn a_secondary_stress_is_shorter_than_a_primary_one() {
-        let audio = voiced(&[(0.0, 1.0)], 1.0);
-        let spans = timeline(&audio, 24000, "tˌɑː, tˈɑː");
-        let open: Vec<f64> = spans
-            .iter()
-            .filter(|s| s.2 == 2)
-            .map(|s| s.1 - s.0)
-            .collect();
-        assert_eq!(open.len(), 2, "{spans:?}");
-        assert!(open[1] > 1.25 * open[0], "{spans:?}");
     }
 
     #[test]
