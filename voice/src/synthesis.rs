@@ -194,7 +194,12 @@ impl Kokoro {
         add_durations(&mut bytes);
         let session = match builder()?.commit_from_memory(&bytes) {
             Ok(session) => session,
-            Err(_) => builder()?.commit_from_memory(&bytes[..plain])?,
+            Err(error) => {
+                crate::protocol::log(&format!(
+                    "warn: Kokoro model has no duration output ({error}); mouth timing spreads phonemes instead"
+                ));
+                builder()?.commit_from_memory(&bytes[..plain])?
+            }
         };
         drop(bytes);
         Ok(Self {
@@ -230,7 +235,7 @@ impl Kokoro {
 
     /// The phonemes Kokoro took, its waveform at 24 kHz, and the frames it gave each token,
     /// when the model can report them: the padding token on each end included.
-    pub fn run(
+    fn run(
         &mut self,
         phonemes: &str,
         speed: i32,
@@ -251,7 +256,7 @@ impl Kokoro {
         let tokens = ids.len();
         let style = self.pack[length * 256..(length + 1) * 256].to_vec();
         let outputs=self.session.run_with_options(ort::inputs!["input_ids"=>Tensor::from_array(([1,ids.len()],ids))?,"style"=>Tensor::from_array(([1,256],style))?,"speed"=>Tensor::from_array(([1],vec![(speed as f32/100.).clamp(0.5,2.)]))?],options)?;
-        let data = outputs["waveform"].try_extract_tensor::<f32>()?.1;
+        let data = outputs[0].try_extract_tensor::<f32>()?.1;
         ensure!(
             data.len() <= 24000 * 60 && data.iter().all(|s| s.is_finite()),
             "invalid Kokoro waveform"
@@ -298,7 +303,7 @@ fn add_durations(model: &mut Vec<u8>) {
 /// Kokoro lays a pause on the sound before it, so the shape before a clause break or the end
 /// closes where its audio goes quiet, and a clause break long enough to show rests the mouth.
 /// `None` when the durations do not fit the phonemes.
-pub fn kokoro_timeline(
+fn kokoro_timeline(
     phonemes: &str,
     durations: &[i64],
     samples: &[f32],
