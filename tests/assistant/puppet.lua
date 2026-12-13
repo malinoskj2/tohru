@@ -84,6 +84,23 @@ assert(select(2, puppet.pose()) == "thinking")
 puppet.speaking(true)
 assert(settle() == "explain")
 
+-- A mouth packet that lands after speech stops never opens the next reply's first frame,
+-- with full or reduced motion.
+for _, reduce in ipairs({false, true}) do
+    puppet.reduced(reduce)
+    assert(settle() == (reduce and "neutral" or "explain"))
+    puppet.mouth(0.6, 5)
+    tick()
+    assert(fact.ai_dg_mouth == 5)
+    puppet.speaking(false, "paused")
+    puppet.mouth(0.9, 2)
+    puppet.speaking(true)
+    assert(settle() == (reduce and "neutral" or "explain"))
+    tick()
+    assert(fact.ai_dg_mouth == 0, "a late mouth carried into the next reply")
+end
+puppet.reduced(false)
+
 -- Moving-head talking poses apply their per-pose mouth and eye offsets while speaking.
 puppet.sentence("By the way, here is a handy tip.")
 run(100)

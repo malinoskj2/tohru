@@ -47,6 +47,8 @@ struct State {
     shutdown: bool,
     paused: bool,
     speaking: bool,
+    /// Advances whenever the mouth must restart from closed: on speech, pause, resume or hush.
+    utterance: u64,
     infer: Option<Arc<RunOptions>>,
     completed: Vec<String>,
     recent: Vec<(Instant, f32)>,
@@ -443,6 +445,7 @@ impl Control {
         let conversation = state.active.as_ref().map(|j| j.conversation.clone());
         let generation = state.active.as_ref().map(|j| j.generation.clone());
         state.generation = state.generation.wrapping_add(1);
+        state.utterance = state.utterance.wrapping_add(1);
         state.pending = None;
         state.active = None;
         state.paused = false;
@@ -493,6 +496,7 @@ impl Control {
         let mut state = lock(&self.state.0);
         if state.speaking && !state.paused {
             state.paused = true;
+            state.utterance = state.utterance.wrapping_add(1);
             state.recent.clear();
             let conversation = state.active.as_ref().map(|j| j.conversation.clone());
             let generation = state.active.as_ref().map(|j| j.generation.clone());
@@ -508,11 +512,13 @@ impl Control {
         let mut state = lock(&self.state.0);
         if state.paused {
             state.paused = false;
+            state.utterance = state.utterance.wrapping_add(1);
+            let utterance = state.utterance;
             let conversation = state.active.as_ref().map(|j| j.conversation.clone());
             let generation = state.active.as_ref().map(|j| j.generation.clone());
             drop(state);
             emit(
-                json!({"event":"speaking","on":true,"conversation":conversation,"generation":generation}),
+                json!({"event":"speaking","on":true,"conversation":conversation,"generation":generation,"utterance":utterance}),
             );
             self.state.1.notify_all();
         }
@@ -561,6 +567,52 @@ impl Control {
     fn stale(&self, id: u64) -> bool {
         let state = lock(&self.state.0);
         state.shutdown || state.generation != id
+    }
+
+    /// Marks `job` as speaking, announcing it with a fresh utterance; false once it is stale.
+    fn begin(&self, job: &Job) -> bool {
+        let mut state = lock(&self.state.0);
+        if state.shutdown || state.generation != job.id {
+            return false;
+        }
+        if !state.speaking {
+            state.speaking = true;
+            state.utterance = state.utterance.wrapping_add(1);
+            emit(
+                json!({"event":"speaking","on":true,"conversation":job.conversation,"generation":job.generation,"utterance":state.utterance}),
+            );
+        }
+        true
+    }
+
+    /// The utterance a chunk of `id`'s audio about to be written belongs to, while it may move
+    /// the mouth.
+    fn utterance(&self, id: u64) -> Option<u64> {
+        let state = lock(&self.state.0);
+        (!state.shutdown && state.generation == id && state.speaking && !state.paused)
+            .then_some(state.utterance)
+    }
+
+    /// Reports a written chunk's mouth unless a pause, hush or newer utterance passed it while
+    /// the chunk was flushed: the check and the event share the lock those take first.
+    fn mouth(&self, job: &Job, utterance: u64, level: f32, viseme: u8) -> bool {
+        let state = lock(&self.state.0);
+        if state.shutdown
+            || state.generation != job.id
+            || !state.speaking
+            || state.paused
+            || state.utterance != utterance
+        {
+            return false;
+        }
+        emit(json!({
+            "event":"mouth",
+            "generation":job.generation,
+            "utterance":utterance,
+            "level":(level*100.).round_ties_even()/100.,
+            "viseme":if level>0.05{viseme}else{0},
+        }));
+        true
     }
 
     fn kill_player(&self) {
@@ -1023,17 +1075,8 @@ impl Control {
                 player = Some(self.player(clip.rate)?);
                 rate = clip.rate;
             }
-            {
-                let mut state = lock(&self.state.0);
-                if state.generation != job.id {
-                    return Ok(());
-                }
-                if !state.speaking {
-                    state.speaking = true;
-                    emit(
-                        json!({"event":"speaking","on":true,"conversation":job.conversation,"generation":job.generation}),
-                    );
-                }
+            if !self.begin(job) {
+                return Ok(());
             }
             if first {
                 waiting.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -1109,6 +1152,9 @@ impl Control {
                     next = Instant::now();
                     resumed = true;
                 }
+                let Some(utterance) = self.utterance(job.id) else {
+                    continue;
+                };
                 let end = (index + step).min(clip.samples.len());
                 let chunk = &clip.samples[index..end];
                 let bytes: Vec<u8> = chunk
@@ -1150,9 +1196,7 @@ impl Control {
                 } else {
                     ((20. * rms.log10() + 42.) / 30.).clamp(0., 1.)
                 };
-                emit(
-                    json!({"event":"mouth","level":(level*100.).round_ties_even()/100.,"viseme":if level>0.05{mouth}else{0}}),
-                );
+                self.mouth(job, utterance, level, mouth);
                 if index == 0 && first {
                     diagnostic("sentence_first_write", json!({"generation":job.generation}));
                 }
@@ -1316,8 +1360,90 @@ mod tests {
         assert!(!lock(&speaker.state.0).paused);
         assert_eq!(
             captured(),
-            [json!({"event":"speaking","on":true,"conversation":"c1","generation":41})]
+            [json!({"event":"speaking","on":true,"conversation":"c1","generation":41,"utterance":3})]
         );
+    }
+
+    fn job(speaker: &Control) -> Arc<Job> {
+        lock(&speaker.state.0).active.clone().unwrap()
+    }
+
+    fn reported() -> Vec<Value> {
+        captured()
+            .into_iter()
+            .filter(|e| e.get("event").is_some())
+            .collect()
+    }
+
+    fn mouths(events: &[Value]) -> Vec<(u64, u64)> {
+        events
+            .iter()
+            .filter(|e| e["event"] == "mouth" && e["level"] != 0)
+            .map(|e| (e["generation"].as_u64().unwrap(), e["utterance"].as_u64().unwrap()))
+            .collect()
+    }
+
+    /// Each step is what the player does around one chunk: take the utterance before the PCM
+    /// write, then report the mouth after the flush, with control calls landing in between.
+    #[test]
+    fn a_mouth_flushed_after_a_pause_hush_or_new_answer_never_reaches_the_next_utterance() {
+        capture();
+        let speaker = control(Profiles::default());
+        speaker.start(json!("c1"), json!(7), SpeechProfile::Interactive);
+        let first = job(&speaker);
+        assert!(speaker.begin(&first));
+        let spoken = speaker.utterance(first.id).unwrap();
+        assert!(speaker.mouth(&first, spoken, 0.8, 1));
+        assert_eq!(mouths(&reported()), [(7, spoken)]);
+
+        // Pause while a chunk is in the pipe, then resume before its mouth is reported.
+        let flushing = speaker.utterance(first.id).unwrap();
+        speaker.pause();
+        assert_eq!(speaker.utterance(first.id), None);
+        assert!(!speaker.mouth(&first, flushing, 0.8, 1));
+        speaker.resume();
+        assert!(!speaker.mouth(&first, flushing, 0.8, 1));
+        let resumed = speaker.utterance(first.id).unwrap();
+        assert!(resumed > flushing);
+        assert!(speaker.mouth(&first, resumed, 0.7, 2));
+        let events = reported();
+        assert_eq!(events[0], json!({"event":"mouth","level":0,"viseme":0}));
+        assert_eq!(events[1]["paused"], true);
+        assert_eq!(events[2]["utterance"], resumed);
+        assert_eq!(mouths(&events), [(7, resumed)]);
+
+        // Hush with a chunk in the pipe: the late mouth stays silent.
+        let flushing = speaker.utterance(first.id).unwrap();
+        speaker.hush();
+        assert!(!speaker.mouth(&first, flushing, 0.9, 1));
+        let events = reported();
+        assert_eq!(events[0], json!({"event":"mouth","level":0,"viseme":0}));
+        assert_eq!(events[1]["interrupted"], true);
+        assert!(mouths(&events).is_empty());
+
+        // A new answer starts at once, but its first chunk is still being synthesized when the
+        // old player finally reports the chunk it was flushing.
+        let flushing = {
+            let id = speaker.start(json!("c1"), json!(8), SpeechProfile::Interactive);
+            assert_eq!(speaker.utterance(id), None);
+            assert!(!speaker.mouth(&first, flushing, 0.9, 1));
+            id
+        };
+        let second = job(&speaker);
+        assert_eq!(second.id, flushing);
+        assert!(reported().is_empty());
+        assert!(!speaker.begin(&first));
+        assert!(speaker.begin(&second));
+        let next = speaker.utterance(second.id).unwrap();
+        assert!(!speaker.mouth(&first, spoken, 0.9, 1));
+        assert!(!speaker.mouth(&second, spoken, 0.9, 1));
+        assert!(speaker.mouth(&second, next, 0.4, 4));
+        let events = reported();
+        assert_eq!(
+            events[0],
+            json!({"event":"speaking","on":true,"conversation":"c1","generation":8,"utterance":next})
+        );
+        assert_eq!(mouths(&events), [(8, next)]);
     }
 
     type Reply = Result<Option<(Vec<f32>, u32)>, HighError>;

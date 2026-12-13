@@ -592,13 +592,12 @@ return function(full_body, landing_frames, turn)
         end,
         speaking = function(on, state)
             talking = on
-            pending, quiet_events = nil, 0
+            pending, quiet_events, mouth_cell = nil, 0, 0
             if on then
                 mode, hold = "speaking", 0
                 if not POSES[target].talk then want("explain") end
                 since_change = 0
             else
-                mouth_cell = 0
                 if state == "paused" then
                     mode = "listening"
                     want(POSES.attentive_hover and "attentive_hover" or "listening")
@@ -614,6 +613,7 @@ return function(full_body, landing_frames, turn)
             if talking and not reduced then pending = pick(text, target) end
         end,
         mouth = function(level, viseme)
+            if not talking then return end
             if level < 0.08 then quiet_events = quiet_events + 1 else quiet_events = 0 end
             if viseme then
                 mouth_cell = math.max(0, math.min(7, math.floor(viseme)))

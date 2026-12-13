@@ -12,6 +12,8 @@ return function(assistant, puppet, flight, service_executable)
     local backend_signature = nil
     local transcript_serial = 0
     local turn_generation, streaming_speech, streamed_text = 0, false, false
+    -- The speaker's utterance that may move the mouth; mouth packets from any other are late.
+    local speech_utterance = nil
     local reply_path = nil
     -- The overlay stays a moment after she stops talking, and a click opens what she said.
     local DRAGON_LINGER = 5000
@@ -502,6 +504,7 @@ return function(assistant, puppet, flight, service_executable)
             if not message.on and not message.paused then task_speech.finished(message.generation) end
             local state = message.paused and "paused" or (message.interrupted and "interrupted" or nil)
             fact.ai_speaking = message.on == true and not message.paused
+            speech_utterance = fact.ai_speaking and message.utterance or nil
             puppet.speaking(fact.ai_speaking, state)
             if fact.ai_speaking then
                 cancel_warmup()
@@ -516,6 +519,8 @@ return function(assistant, puppet, flight, service_executable)
                 else notice_reply.ack_ended = true; flush_notice_reply() end
             end
         elseif event == "mouth" then
+            if not fact.ai_speaking or (message.generation and message.generation ~= turn_generation)
+                or (message.utterance and message.utterance ~= speech_utterance) then return end
             fact.ai_mouth = tonumber(message.level) or 0
             puppet.mouth(fact.ai_mouth, tonumber(message.viseme))
         elseif event == "barge" then

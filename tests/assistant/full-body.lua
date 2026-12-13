@@ -88,6 +88,10 @@ for v=0,7 do
     p.mouth(0.6,v); run(1)
     assert(fact.ai_dg_face%8==v and fact.ai_dg_mouth==-1 and fact.ai_dg_eye==-1)
 end
+-- A mouth packet that lands after speech stops never opens the next reply's first frame.
+p.mouth(0.6,5); run(1); assert(fact.ai_dg_face%8==5)
+p.speaking(false,'paused'); p.mouth(0.9,2); p.speaking(true); settle(p); run(1)
+assert(p.poses[p.pose()].full and fact.ai_dg_face%8==0,'a late mouth carried into the next reply: '..p.pose()..' '..fact.ai_dg_face)
 p.speaking(false)
 local resting=settle(p)
 assert(p.poses[resting].full and resting~='bright_hover','normal speech end must settle quietly')
