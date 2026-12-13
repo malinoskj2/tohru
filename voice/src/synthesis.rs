@@ -330,13 +330,17 @@ type Sound = (u8, f64, Kind);
 enum Kind {
     Vowel,
     LipStop,
+    VoicedLipStop,
     LipNasal,
     Nasal,
     Stop,
+    VoicedStop,
     Liquid,
     Other,
     /// The silence a stop closes on before its burst; the mouth keeps the sound before it.
     Closure,
+    /// A voiced stop's closure: a quiet low murmur, or silence once the voicing dies.
+    Murmur,
 }
 
 // `Kind::ALL[kind as usize]` must be `kind`, so the frame costs index the right statistics.
@@ -350,51 +354,65 @@ const _: () = {
 
 impl Kind {
     /// Every kind, in declaration order, so `kind as usize` indexes it.
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 11] = [
         Self::Vowel,
         Self::LipStop,
+        Self::VoicedLipStop,
         Self::LipNasal,
         Self::Nasal,
         Self::Stop,
+        Self::VoicedStop,
         Self::Liquid,
         Self::Other,
         Self::Closure,
+        Self::Murmur,
     ];
 
     fn of(c: char) -> Self {
         match c {
             c if VOWELS.contains(c) => Self::Vowel,
-            'b' | 'p' => Self::LipStop,
+            'p' => Self::LipStop,
+            'b' => Self::VoicedLipStop,
             'm' | 'ɱ' => Self::LipNasal,
             'n' | 'ŋ' => Self::Nasal,
-            't' | 'd' | 'k' | 'g' | 'ɡ' | 'ʔ' | 'ɾ' => Self::Stop,
+            't' | 'k' | 'ʔ' | 'ɾ' => Self::Stop,
+            'd' | 'g' | 'ɡ' => Self::VoicedStop,
             'l' | 'ɹ' | 'r' | 'w' | 'j' | 'ɫ' => Self::Liquid,
             _ => Self::Other,
         }
     }
 
     /// Mean and spread of a frame's level (dB under the speech's loud level), zero-crossing
-    /// rate and low-band share (dB), measured from eSpeak's phone events at 105-210 WPM.
+    /// rate and low-band share (dB), measured from eSpeak's phone events at 105-210 WPM; the
+    /// stops' and the murmur's at both pitch 50 and the voice's pitch 62.
     fn frames(self) -> [(f64, f64); 3] {
         match self {
             Self::Vowel => [(-6.29, 10.03), (0.125, 0.049), (-2.29, 0.94)],
-            Self::LipStop => [(-19.2, 11.47), (0.083, 0.057), (-1.33, 1.04)],
+            Self::LipStop => [(-25.26, 11.62), (0.099, 0.063), (-1.61, 1.18)],
+            Self::VoicedLipStop => [(-12.38, 6.34), (0.063, 0.043), (-1.01, 0.70)],
             Self::LipNasal => [(-10.07, 6.65), (0.067, 0.039), (-0.83, 0.79)],
             Self::Nasal => [(-10.15, 8.51), (0.064, 0.040), (-0.72, 0.76)],
-            Self::Stop => [(-21.78, 10.90), (0.241, 0.170), (-4.27, 3.57)],
+            Self::Stop => [(-22.63, 11.86), (0.294, 0.165), (-5.46, 3.51)],
+            Self::VoicedStop => [(-20.16, 7.87), (0.128, 0.115), (-1.77, 1.76)],
             Self::Liquid => [(-6.57, 6.19), (0.103, 0.054), (-1.39, 0.85)],
             Self::Other => [(-17.36, 7.48), (0.255, 0.171), (-5.09, 4.99)],
             Self::Closure => [(-35., 12.), (0.1, 0.1), (-1., 2.)],
+            Self::Murmur => [(-14.58, 5.50), (0.053, 0.038), (-0.89, 0.65)],
         }
     }
 
     /// How unlike this sound a frame is: its negative log likelihood.
     fn cost(self, frame: &[f64; 3]) -> f64 {
-        self.frames()
+        let cost = self
+            .frames()
             .iter()
             .zip(frame)
             .map(|((mean, spread), x)| 0.5 * ((x - mean) / spread).powi(2) + spread.ln())
-            .sum()
+            .sum();
+        match self {
+            Self::Murmur => Self::Closure.cost(frame).min(cost),
+            _ => cost,
+        }
     }
 }
 
@@ -719,13 +737,21 @@ fn align(sounds: &[Sound], expected: &[f64], frames: &[[f64; 3]]) -> Option<Vec<
     for (i, (&(mouth, _, kind), &length)) in sounds.iter().zip(expected).enumerate() {
         let length = length.max(0.5);
         let most = |share: f64| (length * share).ceil() as usize;
-        if i > 0 && kind == Kind::LipStop {
-            steps.push((1, Kind::Closure, 0., most(LIP_CLOSURE)));
-        } else if i > 0 && kind == Kind::Stop {
-            steps.push((sounds[i - 1].0, Kind::Closure, 0., CLOSURE_FRAMES));
+        let closure = match kind {
+            Kind::VoicedLipStop | Kind::VoicedStop => Kind::Murmur,
+            _ => Kind::Closure,
+        };
+        match kind {
+            Kind::LipStop | Kind::VoicedLipStop if i > 0 => {
+                steps.push((1, closure, 0., most(LIP_CLOSURE)));
+            }
+            Kind::Stop | Kind::VoicedStop if i > 0 => {
+                steps.push((sounds[i - 1].0, closure, 0., CLOSURE_FRAMES));
+            }
+            _ => {}
         }
         let longest = match kind {
-            Kind::LipStop | Kind::LipNasal => most(SEAL_STRETCH),
+            Kind::LipStop | Kind::VoicedLipStop | Kind::LipNasal => most(SEAL_STRETCH),
             _ => most(3.) + 2,
         };
         steps.push((mouth, kind, length, longest.clamp(1, LONGEST_FRAMES)));
@@ -749,7 +775,7 @@ fn align(sounds: &[Sound], expected: &[f64], frames: &[[f64; 3]]) -> Option<Vec<
     let mut due = 0.;
     for i in 1..=n {
         let (_, kind, length, longest) = steps[i - 1];
-        let closure = kind == Kind::Closure;
+        let closure = matches!(kind, Kind::Closure | Kind::Murmur);
         due += length;
         let k = kind as usize;
         let shortest = usize::from(!closure);
@@ -921,6 +947,29 @@ mod tests {
         let seal = seals(&espeak_timeline(&audio, 24000, "ˈɑːpɑ"))[0];
         assert!((600. ..=660.).contains(&seal.0), "{seal:?}");
         assert!((670. ..=710.).contains(&seal.1), "{seal:?}");
+    }
+
+    #[test]
+    fn an_espeak_voiced_lip_seal_closes_through_its_murmur() {
+        // /aɪ/, /n/'s murmur, a close /i/ as low and dull as a nasal, then /b/'s 90 ms murmur
+        // and /ɜː/. The murmur reads as nasal too, but the seal closes through it.
+        let sine = |t: f64, hz: f64| (t * 2. * std::f64::consts::PI * hz).sin() as f32;
+        let audio: Vec<f32> = (0..24000)
+            .map(|i| {
+                let t = f64::from(i) / 24000.;
+                match t {
+                    t if (0.1..0.4).contains(&t) || (0.66..0.9).contains(&t) => {
+                        0.1 * sine(t, 180.) + 0.15 * sine(t, 720.) + 0.1 * sine(t, 1260.)
+                    }
+                    t if (0.48..0.57).contains(&t) => 0.12 * sine(t, 220.) + 0.02 * sine(t, 900.),
+                    t if (0.4..0.66).contains(&t) => 0.04 * sine(t, 120.),
+                    _ => 0.,
+                }
+            })
+            .collect();
+        let seal = seals(&espeak_timeline(&audio, 24000, "tˈaɪnibˈɜː"))[0];
+        assert!((550. ..=600.).contains(&seal.0), "{seal:?}");
+        assert!((640. ..=690.).contains(&seal.1), "{seal:?}");
     }
 
     #[test]
