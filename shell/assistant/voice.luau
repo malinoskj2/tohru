@@ -787,7 +787,18 @@ return function(assistant, puppet, flight, service_executable)
         task_speech.tick(true, hearing or (assistant.streaming and assistant.streaming())
             or (fact.ai_speaking and event.kind ~= "done" and event.kind ~= "failed"))
     end)
-    on("assistant_hush", function() cancel_alerts(); task_speech.interrupt(); voice_return.interrupt(); turn_generation = turn_generation + 1; send({cmd = "hush"}) end)
+    -- The new generation drops the service's speaking-off for the hushed speech, so she stops here.
+    on("assistant_hush", function()
+        cancel_alerts()
+        task_speech.interrupt()
+        voice_return.interrupt()
+        turn_generation = turn_generation + 1
+        send({cmd = "hush"})
+        if not fact.ai_speaking then return end
+        fact.ai_speaking, fact.ai_mouth = false, 0
+        puppet.speaking(false, "interrupted")
+        if fact.ai_dragon_open and not fact.ai_voice_conversation then linger() end
+    end)
     on("assistant_dragon", function()
         cancel_warmup()
         task_speech.interrupt()

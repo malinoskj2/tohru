@@ -148,6 +148,19 @@ service.line({event = "speaking", on = false, interrupted = true, conversation =
 _, target = puppet.pose()
 assert(target == "listening")
 
+-- Hushing ends her speech at once: the service's speaking-off for the old generation is dropped.
+service.line({event = "turn", text = "Read me a story"})
+local hushed_generation = asked[#asked][3].voice_generation
+service.line({event = "speaking", on = true, generation = hushed_generation, conversation = "v1"})
+service.line({event = "mouth", level = 0.7, viseme = 4})
+assert(fact.ai_speaking and fact.ai_mouth == 0.7)
+events.assistant_hush()
+assert(written[#written].message.cmd == "hush")
+assert(not fact.ai_speaking and fact.ai_mouth == 0 and fact.ai_dragon_open and #timers == 0)
+service.line({event = "speaking", on = false, interrupted = true, generation = hushed_generation, conversation = "v1"})
+assert(not fact.ai_speaking)
+table.remove(written)
+
 -- Interrupting while thinking cancels the pending answer, swallows its stale reply and sends the replacement turn.
 local streaming_now = true
 local real_streaming = assistant.streaming
