@@ -321,99 +321,215 @@ pub fn espeak_phonemes(text: &str, voice: &str, wpm: i32, pitch: i32) -> String 
     String::from_utf8_lossy(&ipa).into_owned()
 }
 
-pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
-    let step = (rate as usize / 100).max(1);
-    let loud: Vec<usize> = samples
-        .chunks(step)
-        .enumerate()
-        .filter_map(|(i, frame)| {
-            let rms = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
-            (rms > 0.01).then_some(i * step)
+/// A mouth shape and its length relative to a stressed vowel.
+type Sound = (u8, f64);
+
+const VOWELS: &str = "aɑæʌɐeɛəɜɚᵻᵊɘiɪyoɔɒuʊAIOWY";
+
+/// The mouth shape and relative length of one IPA symbol, if it is a sound. Lengths are
+/// relative to a stressed vowel, from eSpeak's own phone durations: lips seal only briefly for
+/// /b p/, unstressed vowels take about half a stressed one and a diphthong's glide a third.
+fn sound(c: char, stressed: bool, glide: bool) -> Option<Sound> {
+    let mouth = match c {
+        'm' | 'b' | 'p' | 'ɱ' => 1,
+        'f' | 'v' => 7,
+        c if "aɑæʌɐaIW".contains(c) => 2,
+        c if "eɛəɜɚᵻᵊɘAkgŋhxɡ".contains(c) => 3,
+        c if "iɪjytdnlszθðɾɫʔ".contains(c) => 4,
+        c if "oɔɒOY".contains(c) => 5,
+        c if "uʊwɹrʃʒʤʧɥ".contains(c) => 6,
+        _ => return None,
+    };
+    let length = match c {
+        c if VOWELS.contains(c) && glide => 0.3,
+        c if VOWELS.contains(c) && stressed => 1.,
+        c if VOWELS.contains(c) => 0.52,
+        'm' | 'ɱ' | 'n' | 'ŋ' => 0.8,
+        'b' | 'p' => 0.32,
+        't' | 'd' | 'k' | 'g' | 'ɡ' | 'ɾ' | 'ʔ' => 0.36,
+        _ => 0.54,
+    };
+    Some((mouth, length))
+}
+
+/// For each silence in `pauses`, the clause it ends: the order-preserving pairing nearest to
+/// where an even spread of the sounds would place each clause break.
+fn matched_breaks(
+    clauses: &[Vec<Sound>],
+    pauses: &[(usize, usize)],
+    start: f64,
+    end: f64,
+    seconds: &dyn Fn(usize) -> f64,
+) -> Vec<usize> {
+    let weights: Vec<f64> = clauses
+        .iter()
+        .map(|c| c.iter().map(|(_, w)| w).sum())
+        .collect();
+    let total: f64 = weights.iter().sum();
+    let mut done = 0.;
+    let expected: Vec<f64> = weights[..weights.len() - 1]
+        .iter()
+        .map(|w| {
+            done += w;
+            start + done / total * (end - start)
         })
         .collect();
-    let start = loud.first().copied().unwrap_or(0) as f64 / rate as f64;
-    let end = loud
-        .last()
-        .map_or(samples.len(), |i| (i + step).min(samples.len())) as f64
-        / rate as f64;
-    let mut sounds: Vec<(u8, f64)> = Vec::new();
-    for c in phonemes.chars() {
-        let mouth = match c {
-            'm' | 'b' | 'p' | 'ɱ' => Some(1),
-            'f' | 'v' => Some(7),
-            c if "aɑæʌɐaIW".contains(c) => Some(2),
-            c if "eɛəɜɚᵻᵊɘAkgŋhxɡ".contains(c) => Some(3),
-            c if "iɪjytdnlszθðɾɫʔ".contains(c) => Some(4),
-            c if "oɔɒOY".contains(c) => Some(5),
-            c if "uʊwɹrʃʒʤʧɥ".contains(c) => Some(6),
-            _ => None,
-        };
-        if "ːˑ".contains(c) {
-            if let Some((_, w)) = sounds.last_mut() {
-                *w += 0.5;
-            }
-        } else if let Some(mouth) = mouth {
-            sounds.push((
-                mouth,
-                if "aɑæʌɐeɛəɜɚᵻᵊɘiɪyoɔɒuʊAIOWY".contains(c) {
-                    1.
-                } else if mouth == 1 {
-                    0.8
-                } else {
-                    0.6
-                },
-            ));
-        } else if !sounds.is_empty() && ",.;:!?—…".contains(c) {
-            sounds.push((0, 1.2));
-        } else if c.is_whitespace() && sounds.last().is_some_and(|(m, _)| *m != 0) {
-            sounds.push((0, 0.15));
+    let (p, b) = (pauses.len(), expected.len());
+    // cost[i][j]: the first i pauses paired among the first j breaks.
+    let mut cost = vec![vec![f64::INFINITY; b + 1]; p + 1];
+    cost[0].fill(0.);
+    for i in 1..=p {
+        let (a, z) = pauses[i - 1];
+        let centre = (seconds(a) + seconds(z)) / 2.;
+        for j in i..=b {
+            cost[i][j] = cost[i][j - 1].min(cost[i - 1][j - 1] + (centre - expected[j - 1]).abs());
         }
     }
-    while sounds.last().is_some_and(|(m, _)| *m == 0) {
-        sounds.pop();
+    let mut pairs = vec![0; p];
+    let mut j = b;
+    for i in (1..=p).rev() {
+        while j > i && cost[i][j] == cost[i][j - 1] {
+            j -= 1;
+        }
+        pairs[i - 1] = j - 1;
+        j -= 1;
     }
-    let total = sounds.iter().map(|(_, w)| w).sum::<f64>();
-    if total <= 0. || end <= start {
+    pairs
+}
+
+/// Mouth shapes over `samples`, from `phonemes` spread across the voiced audio. Each clause
+/// break in the phonemes (eSpeak's line breaks, or punctuation) takes one of the longest
+/// silences, so a pause never drags the sounds around it out of step.
+pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
+    const PAUSE_FRAMES: usize = 8;
+    let step = (rate as usize / 100).max(1);
+    let loud: Vec<bool> = samples
+        .chunks(step)
+        .map(|frame| (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt() > 0.01)
+        .collect();
+    let (Some(first), Some(last)) = (loud.iter().position(|l| *l), loud.iter().rposition(|l| *l))
+    else {
+        return Vec::new();
+    };
+    let seconds = |frame: usize| (frame * step).min(samples.len()) as f64 / f64::from(rate);
+
+    // Sounds, split into clauses wherever the phonemes break.
+    let mut clauses: Vec<Vec<Sound>> = vec![Vec::new()];
+    // eSpeak and Misaki mark stress just before the stressed vowel. A clause lengthens its last
+    // stressed vowel and what follows it, as speech slows into a pause.
+    let lengthen = |clause: &mut Vec<Sound>, nucleus: Option<usize>| {
+        if let Some(nucleus) = nucleus {
+            clause[nucleus].1 *= 1.55;
+            clause[nucleus + 1..]
+                .iter_mut()
+                .for_each(|(_, w)| *w *= 1.3);
+        }
+    };
+    let (mut stressed, mut vowel, mut nucleus) = (false, false, None);
+    for c in phonemes.chars() {
+        let clause = clauses.last_mut().unwrap();
+        if "ˈˌ".contains(c) {
+            stressed = true;
+        } else if "ːˑ".contains(c) {
+            if let Some((_, w)) = clause.last_mut() {
+                *w += 0.25;
+            }
+        } else if let Some(sound) = sound(c, stressed, vowel) {
+            vowel = VOWELS.contains(c);
+            if vowel && stressed {
+                nucleus = Some(clause.len());
+            }
+            stressed &= !vowel;
+            clause.push(sound);
+        } else {
+            vowel = false;
+            if (c == '\n' || ",.;:!?—…".contains(c)) && !clause.is_empty() {
+                lengthen(clause, nucleus.take());
+                clauses.push(Vec::new());
+            }
+        }
+    }
+    lengthen(clauses.last_mut().unwrap(), nucleus);
+    clauses.retain(|c| !c.is_empty());
+    if clauses.is_empty() {
         return Vec::new();
     }
-    let mut spans: Vec<(f64, f64, u8)> = Vec::new();
-    let mut at = 0.;
-    for (mouth, weight) in sounds {
-        let next = at + weight * (end - start) / total;
-        if let Some(last) = spans.last_mut().filter(|s| s.2 == mouth) {
-            last.1 = next;
-        } else {
-            spans.push((at, next, mouth));
+
+    // The longest silences inside the speech, in order, at most one per clause break.
+    let mut pauses: Vec<(usize, usize)> = Vec::new();
+    let mut at = first;
+    while at <= last {
+        let end = (at..=last).find(|&f| loud[f]).unwrap_or(last + 1);
+        if end - at >= PAUSE_FRAMES {
+            pauses.push((at, end));
         }
-        at = next;
+        at = end + 1;
     }
+    pauses.sort_by_key(|(a, b)| std::cmp::Reverse(b - a));
+    pauses.truncate(clauses.len() - 1);
+    pauses.sort_unstable();
+    let breaks = matched_breaks(
+        &clauses,
+        &pauses,
+        seconds(first),
+        seconds(last + 1),
+        &seconds,
+    );
+
+    // Each paired break ends a stretch of voiced audio; unpaired ones share their neighbours'.
+    let mut groups: Vec<(f64, f64, Vec<Sound>)> = vec![(seconds(first), 0., Vec::new())];
+    for (index, clause) in clauses.into_iter().enumerate() {
+        groups.last_mut().unwrap().2.extend(clause);
+        if let Some(pause) = breaks.iter().position(|b| *b == index) {
+            let (a, b) = pauses[pause];
+            groups.last_mut().unwrap().1 = seconds(a);
+            groups.push((seconds(b), 0., Vec::new()));
+        }
+    }
+    groups.last_mut().unwrap().1 = seconds(last + 1);
+
+    let mut spans: Vec<(f64, f64, u8)> = Vec::new();
+    for (from, to, sounds) in groups {
+        let total = sounds.iter().map(|(_, w)| w).sum::<f64>();
+        let mut at = from;
+        for (mouth, w) in sounds {
+            let next = at + w * (to - from) / total;
+            match spans.last_mut() {
+                Some(last) if last.2 == mouth && (last.1 - at).abs() < 1e-9 => last.1 = next,
+                _ => spans.push((at, next, mouth)),
+            }
+            at = next;
+        }
+    }
+    // Shapes shorter than two 30 Hz frames join a neighbour, but a lip seal neither absorbs a
+    // sound nor is absorbed: the lips close for the seal alone.
     let mut merged: Vec<(f64, f64, u8)> = Vec::new();
     for span in spans {
-        if let Some(last) = merged.last_mut().filter(|last| {
-            (span.1 - span.0 < 2. / 30. && span.2 != 1)
-                || (last.1 - last.0 < 2. / 30. && last.2 != 1)
-        }) {
-            let mouth = if last.1 - last.0 >= span.1 - span.0 {
-                last.2
-            } else {
-                span.2
-            };
-            last.1 = span.1;
-            last.2 = mouth;
-        } else {
-            merged.push(span);
+        let short = |s: &(f64, f64, u8)| s.1 - s.0 < 2. / 30.;
+        match merged.last_mut() {
+            Some(last)
+                if last.2 != 1
+                    && span.2 != 1
+                    && (last.1 - span.0).abs() < 1e-9
+                    && (short(&span) || short(last)) =>
+            {
+                if span.1 - span.0 > last.1 - last.0 {
+                    last.2 = span.2;
+                }
+                last.1 = span.1;
+            }
+            _ => merged.push(span),
         }
         let n = merged.len();
-        if n > 1 && merged[n - 2].2 == merged[n - 1].2 {
-            let end = merged[n - 1].1;
+        if n > 1
+            && merged[n - 2].2 == merged[n - 1].2
+            && (merged[n - 2].1 - merged[n - 1].0).abs() < 1e-9
+        {
+            merged[n - 2].1 = merged[n - 1].1;
             merged.pop();
-            merged[n - 2].1 = end;
         }
     }
     merged
-        .into_iter()
-        .map(|(a, b, m)| (a + start, b + start, m))
-        .collect()
 }
 
 fn espeak_pcm(bytes: Vec<u8>) -> Result<(u32, Vec<f32>)> {
@@ -450,6 +566,58 @@ mod tests {
         audio[0] = 0.02;
         audio[240..480].fill(0.02);
         assert_eq!(timeline(&audio, 24000, "k"), vec![(0.01, 0.02, 3)]);
+    }
+
+    fn voiced(spans: &[(f64, f64)], length: f64) -> Vec<f32> {
+        let mut audio = vec![0.; (length * 24000.) as usize];
+        for (a, b) in spans {
+            audio[(a * 24000.) as usize..(b * 24000.) as usize].fill(0.1);
+        }
+        audio
+    }
+
+    fn seals(spans: &[(f64, f64, u8)]) -> Vec<(f64, f64)> {
+        spans
+            .iter()
+            .filter(|s| s.2 == 1)
+            .map(|s| ((s.0 * 1e3).round(), (s.1 * 1e3).round()))
+            .collect()
+    }
+
+    #[test]
+    fn a_clause_break_takes_the_pause_instead_of_spreading_sounds_across_it() {
+        // "pˈɑː" for 0.3 s, a 0.4 s pause, then "mˈiː" for 0.3 s.
+        let audio = voiced(&[(0.1, 0.4), (0.8, 1.1)], 1.2);
+        let spans = timeline(&audio, 24000, "pˈɑː\nmˈiː");
+        assert_eq!(seals(&spans), [(100., 143.), (800., 888.)]);
+        assert!(spans.iter().all(|s| s.1 <= 0.4 || s.0 >= 0.8), "{spans:?}");
+    }
+
+    #[test]
+    fn a_pause_the_phonemes_do_not_mark_stays_inside_the_clause() {
+        let audio = voiced(&[(0.1, 0.4), (0.8, 1.1)], 1.2);
+        let spans = timeline(&audio, 24000, "pˈɑː mˈiː");
+        assert_eq!(spans.first().map(|s| s.0), Some(0.1));
+        assert_eq!(spans.last().map(|s| s.1), Some(1.1));
+    }
+
+    #[test]
+    fn a_lip_seal_never_takes_over_the_vowel_after_it() {
+        let audio = voiced(&[(0.1, 0.6)], 0.7);
+        let spans = timeline(&audio, 24000, "bɹˈɪŋ");
+        // /b/ is a brief closure; the short /ɹ/ after it joins the vowel, not the seal.
+        let seal = spans[0];
+        assert_eq!(seal.2, 1);
+        assert!(seal.1 - seal.0 < 0.06, "{spans:?}");
+        assert_ne!(spans[1].2, 1);
+    }
+
+    #[test]
+    fn an_unstressed_vowel_is_shorter_than_a_stressed_one() {
+        let audio = voiced(&[(0.0, 1.0)], 1.0);
+        let spans = timeline(&audio, 24000, "ˈɑːpə");
+        let length = |m: u8| spans.iter().find(|s| s.2 == m).map(|s| s.1 - s.0).unwrap();
+        assert!(length(2) > 2. * length(3), "{spans:?}");
     }
 
     #[test]
