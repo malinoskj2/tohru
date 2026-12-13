@@ -1,0 +1,181 @@
+diff --git a/src/platform/mod.rs b/src/platform/mod.rs
+index 553c535..ae51beb 100644
+--- a/src/platform/mod.rs
++++ b/src/platform/mod.rs
+@@ -544,6 +544,37 @@ pub struct ImeInput {
+     pub preedit: Option<(String, Option<(usize, usize)>)>,
+ }
+ 
++impl ImeInput {
++    /// Zeroes what it carries before it is let go: it may be a password.
++    pub fn zero(&mut self) {
++        for t in [self.commit.as_mut(), self.preedit.as_mut().map(|p| &mut p.0)].into_iter().flatten() {
++            crate::tohru_lock::zero(t);
++        }
++    }
++
++    /// Nothing pending any more, and what was is zeroed.
++    pub fn clear(&mut self) {
++        self.zero();
++        *self = Self::default();
++    }
++
++    /// What it writes, sent again before `done`: the earlier one is zeroed.
++    pub fn set_commit(&mut self, text: Option<String>) {
++        if let Some(c) = self.commit.as_mut() {
++            crate::tohru_lock::zero(c);
++        }
++        self.commit = text.filter(|t| !t.is_empty());
++    }
++
++    /// What it composes, sent again before `done`: the earlier one is zeroed.
++    pub fn set_preedit(&mut self, text: Option<String>, at: Option<(usize, usize)>) {
++        if let Some((p, _)) = self.preedit.as_mut() {
++            crate::tohru_lock::zero(p);
++        }
++        self.preedit = text.filter(|t| !t.is_empty()).map(|t| (t, at));
++    }
++}
++
+ /// The field an input method writes in now, or none. Said by the render when
+ /// it changes; where the system has no input methods, nothing happens.
+ pub fn ime_field(field: Option<ImeField>) {
+diff --git a/src/platform/wayland.rs b/src/platform/wayland.rs
+index 55bf965..8a65d16 100644
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -1536,15 +1536,15 @@ impl Dispatch2<ZwpTextInputV3, State> for ImeFor {
+                 st.entered = false;
+                 st.enabled = false;
+                 st.sent = None;
+-                st.pending = Default::default();
++                st.pending.clear();
+                 let _ = state.to_render.send(ToRender::Ime(super::ImeInput::default()));
+             }
+             zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
+                 // -1 for both: no cursor of its own inside it.
+                 let at = (cursor_begin >= 0 && cursor_end >= 0).then(|| (cursor_begin as usize, cursor_end as usize));
+-                st.pending.preedit = text.filter(|t| !t.is_empty()).map(|t| (t, at));
++                st.pending.set_preedit(text, at);
+             }
+-            zwp_text_input_v3::Event::CommitString { text } => st.pending.commit = text.filter(|t| !t.is_empty()),
++            zwp_text_input_v3::Event::CommitString { text } => st.pending.set_commit(text),
+             zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => st.pending.delete = (before_length as usize, after_length as usize),
+             zwp_text_input_v3::Event::Done { .. } => {
+                 let input = std::mem::take(&mut st.pending);
+diff --git a/src/render.rs b/src/render.rs
+index 797f2f0..bcd929e 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -2805,8 +2805,11 @@ pub fn run(
+             }
+         }
+         // What an input method wrote or composes, in the field drawn now that is being written in.
+-        for input in ime_inputs.drain(..) {
+-            let Some(ed) = editing.as_mut().filter(|e| draw.fields.iter().any(|f| f.text == e.field && !f.passive)) else { continue };
++        for mut input in ime_inputs.drain(..) {
++            let Some(ed) = editing.as_mut().filter(|e| draw.fields.iter().any(|f| f.text == e.field && !f.passive)) else {
++                input.zero();
++                continue;
++            };
+             let k = ed.field;
+             let secret = draw.fields.iter().any(|f| f.text == k && f.secret);
+             last_key = crate::clock::now();
+@@ -8158,9 +8161,7 @@ fn password_guarded(secret: bool) -> bool {
+ /// is told: the field's text when it changed, and nothing in a guarded password.
+ fn ime_to_logic(ed: &mut Editing, t: &mut String, mut input: crate::platform::ImeInput, secret: bool) -> Option<String> {
+     if password_guarded(secret) {
+-        if let Some(c) = input.commit.as_mut() {
+-            crate::tohru_lock::zero(c);
+-        }
++        input.zero();
+         return None;
+     }
+     ed.ime(t, input, secret).then(|| t.clone())
+@@ -8242,7 +8243,10 @@ impl Editing {
+     /// around the cursor, what it writes, and what it is still composing.
+     /// Its writing goes through the keys' own path, so Ctrl+Z takes it back.
+     /// Whether the field's text changed.
+-    fn ime(&mut self, t: &mut String, i: crate::platform::ImeInput, secret: bool) -> bool {
++    fn ime(&mut self, t: &mut String, mut i: crate::platform::ImeInput, secret: bool) -> bool {
++        if let Some((p, _)) = self.preedit.as_mut() {
++            crate::tohru_lock::zero(p);
++        }
+         self.preedit = None;
+         // In a password field whether the text changed is told by what was done to
+         // it, not by a copy of it: that copy would be freed unzeroed.
+@@ -8276,7 +8280,7 @@ impl Editing {
+             self.handle_key(t, "BackSpace", None, Mods::default(), secret, None);
+             changed = t.len() != len;
+         }
+-        if let Some(mut c) = i.commit {
++        if let Some(mut c) = i.commit.take() {
+             if secret {
+                 crate::tohru_lock::make_room(t, c.len());
+             }
+@@ -8294,7 +8298,12 @@ impl Editing {
+             }
+             h.open = None;
+         }
+-        self.preedit = i.preedit;
++        // A password field never shows what is being composed: it is not kept.
++        if secret {
++            i.zero();
++        } else {
++            self.preedit = i.preedit;
++        }
+         before.map_or(changed, |before| *t != before)
+     }
+ 
+@@ -10315,6 +10324,51 @@ mod selection_tests {
+         assert_eq!(w.found(), 0);
+     }
+ 
++    #[cfg(not(feature = "alloc-report"))]
++    #[test]
++    fn tohru_no_password_copy_outlives_an_input_method_preedit() {
++        use crate::alloc_report::freed::watch;
++        use crate::platform::ImeInput;
++        let preedit = |p: &str| ImeInput { preedit: Some((p.into(), None)), ..Default::default() };
++        // A password field that is not guarded (a polkit prompt) keeps nothing it composes.
++        let w = watch(b"Hc7$vq");
++        let mut s = String::new();
++        let mut e = Editing::at(0, 0, 0);
++        assert!(!e.ime(&mut s, preedit("Hc7$vq"), true));
++        assert!(e.preedit.is_none());
++        assert!(!e.ime(&mut s, preedit("Hc7$vq"), true));
++        drop(e);
++        assert_eq!(w.found(), 0);
++        drop(w);
++        // Nor one composed in a guarded field.
++        let held = crate::tohru_lock::tests::engaged_for_test();
++        let w = watch(b"Tn5%ka");
++        let mut e = Editing::at(0, 0, 0);
++        assert_eq!(ime_to_logic(&mut e, &mut s, ImeInput { commit: Some("Tn5%ka".into()), ..preedit("Tn5%ka") }, true), None);
++        assert_eq!(w.found(), 0);
++        drop((w, held));
++        // Nor what is let go with no field to write it in.
++        let w = watch(b"Gz3^md");
++        let mut lost = ImeInput { commit: Some("Gz3^md".into()), ..preedit("Gz3^md") };
++        lost.zero();
++        drop(lost);
++        assert_eq!(w.found(), 0);
++        drop(w);
++        // Nor what an input method sent twice before `done`, or left pending when it went.
++        let w = watch(b"Rb6&yx");
++        let mut pending = ImeInput::default();
++        pending.set_commit(Some("Rb6&yx".into()));
++        pending.set_preedit(Some("Rb6&yx".into()), None);
++        pending.set_commit(Some("ok".into()));
++        pending.set_preedit(Some("ok".into()), None);
++        assert_eq!(w.found(), 0);
++        pending.set_commit(Some("Rb6&yx".into()));
++        pending.set_preedit(Some("Rb6&yx".into()), None);
++        pending.clear();
++        assert_eq!(pending, ImeInput::default());
++        assert_eq!(w.found(), 0);
++    }
++
+     #[test]
+     fn tohru_an_input_method_never_writes_a_guarded_password() {
+         use crate::platform::ImeInput;
