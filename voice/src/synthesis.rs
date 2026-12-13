@@ -289,7 +289,7 @@ impl Engine {
         )?;
         let (rate, samples) = espeak_pcm(bytes)?;
         let phonemes = espeak_phonemes(text, &settings.voice, wpm, pitch);
-        let timeline = espeak_timeline(&samples, rate, &phonemes);
+        let timeline = espeak_timeline(&samples, rate, &phonemes, pitch);
         Ok(Clip {
             samples,
             rate,
@@ -512,11 +512,20 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
     mouth_timeline(samples, rate, phonemes, false)
 }
 
-/// [`timeline`] for eSpeak's own audio, with each clause's sounds aligned to where its audio
-/// shows them. Only eSpeak's voice has measured frame statistics; other voices keep the spread.
-pub fn espeak_timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
-    mouth_timeline(samples, rate, phonemes, true)
+/// [`timeline`] for eSpeak's own audio at `pitch`, with each clause's sounds aligned to where
+/// its audio shows them. Only eSpeak's voice has measured frame statistics, and only near the
+/// pitches they were fit at; other voices and pitches keep the spread.
+pub fn espeak_timeline(
+    samples: &[f32],
+    rate: u32,
+    phonemes: &str,
+    pitch: i32,
+) -> Vec<(f64, f64, u8)> {
+    mouth_timeline(samples, rate, phonemes, FITTED_PITCH.contains(&pitch))
 }
+
+/// The eSpeak pitches the frame statistics were fit at, 50 and 62, with a little margin.
+const FITTED_PITCH: std::ops::RangeInclusive<i32> = 46..=66;
 
 fn mouth_timeline(
     samples: &[f32],
@@ -745,8 +754,14 @@ fn align(sounds: &[Sound], expected: &[f64], frames: &[[f64; 3]]) -> Option<Vec<
             Kind::LipStop | Kind::VoicedLipStop if i > 0 => {
                 steps.push((1, closure, 0., most(LIP_CLOSURE)));
             }
+            // After a lip seal the closure takes the stop's own mouth: the lips open onto
+            // /d g t k/ as the tongue closes, so the seal never holds through the closure.
             Kind::Stop | Kind::VoicedStop if i > 0 => {
-                steps.push((sounds[i - 1].0, closure, 0., CLOSURE_FRAMES));
+                let before = match sounds[i - 1].0 {
+                    1 => mouth,
+                    before => before,
+                };
+                steps.push((before, closure, 0., CLOSURE_FRAMES));
             }
             _ => {}
         }
@@ -927,7 +942,7 @@ mod tests {
             ],
             1.2,
         );
-        let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː");
+        let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː", 62);
         let seals = seals(&spans);
         assert_eq!(seals.len(), 2, "{spans:?}");
         assert_eq!((seals[0].0, seals[1].0), (100., 800.), "{spans:?}");
@@ -944,7 +959,7 @@ mod tests {
             &[(0.1, 0.6, true), (0.65, 0.69, false), (0.69, 0.85, true)],
             1.,
         );
-        let seal = seals(&espeak_timeline(&audio, 24000, "ˈɑːpɑ"))[0];
+        let seal = seals(&espeak_timeline(&audio, 24000, "ˈɑːpɑ", 62))[0];
         assert!((600. ..=660.).contains(&seal.0), "{seal:?}");
         assert!((670. ..=710.).contains(&seal.1), "{seal:?}");
     }
@@ -967,9 +982,41 @@ mod tests {
                 }
             })
             .collect();
-        let seal = seals(&espeak_timeline(&audio, 24000, "tˈaɪnibˈɜː"))[0];
+        let seal = seals(&espeak_timeline(&audio, 24000, "tˈaɪnibˈɜː", 62))[0];
         assert!((550. ..=600.).contains(&seal.0), "{seal:?}");
         assert!((640. ..=690.).contains(&seal.1), "{seal:?}");
+    }
+
+    #[test]
+    fn an_espeak_nasal_seal_ends_where_a_following_tongue_stop_closes() {
+        // /m/'s murmur runs on through a voiced closure: /d/'s murmur must not keep the lips
+        // sealed any longer than /t/'s closure does.
+        let audio = voice(
+            &[(0.1, 0.4, true), (0.4, 0.58, false), (0.6, 0.85, true)],
+            1.,
+        );
+        let length = |phonemes| {
+            let seal = seals(&espeak_timeline(&audio, 24000, phonemes, 62))[0];
+            seal.1 - seal.0
+        };
+        let (md, mt) = (length("ˈɑːmdɑ"), length("ˈɑːmtɑ"));
+        assert!(md <= mt + 1., "/md/ {md} ms, /mt/ {mt} ms");
+    }
+
+    #[test]
+    fn an_espeak_pitch_outside_the_fitted_range_keeps_the_spread() {
+        let audio = voice(
+            &[(0.1, 0.6, true), (0.65, 0.69, false), (0.69, 0.85, true)],
+            1.,
+        );
+        assert_eq!(
+            espeak_timeline(&audio, 24000, "ˈɑːpɑ", 80),
+            timeline(&audio, 24000, "ˈɑːpɑ")
+        );
+        assert_ne!(
+            espeak_timeline(&audio, 24000, "ˈɑːpɑ", 62),
+            timeline(&audio, 24000, "ˈɑːpɑ")
+        );
     }
 
     #[test]
@@ -993,7 +1040,7 @@ mod tests {
                 .map(|i| i as f64 / 24000.)
                 .map(|t| if span(t) { wave(t) } else { 0. })
                 .collect();
-            let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː");
+            let spans = espeak_timeline(&audio, 24000, "pˈɑː\nmˈiː", 62);
             let lengths: Vec<f64> = seals(&spans).iter().map(|s| s.1 - s.0).collect();
             assert_eq!(lengths.len(), 2, "{name}: {spans:?}");
             assert!(lengths[0] <= 86. && lengths[1] <= 176., "{name}: {spans:?}");
