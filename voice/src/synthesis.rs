@@ -181,13 +181,24 @@ impl Kokoro {
             .chunks_exact(4)
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
-        Ok(Self {
-            // Match Python Kokoro's thread and default spinning policy. The
-            // VAD and turn sessions separately disable worker spinning.
-            session: Session::builder()?
+        // Match Python Kokoro's thread and default spinning policy. The
+        // VAD and turn sessions separately disable worker spinning.
+        let builder = || -> ort::Result<_> {
+            Session::builder()?
                 .with_intra_threads(4)?
-                .with_inter_threads(1)?
-                .commit_from_file(&model)?,
+                .with_inter_threads(1)
+        };
+        let mut bytes = std::fs::read(&model)
+            .with_context(|| format!("read Kokoro model {}", model.display()))?;
+        let plain = bytes.len();
+        add_durations(&mut bytes);
+        let session = match builder()?.commit_from_memory(&bytes) {
+            Ok(session) => session,
+            Err(_) => builder()?.commit_from_memory(&bytes[..plain])?,
+        };
+        drop(bytes);
+        Ok(Self {
+            session,
             vocab,
             pack,
             frontend: crate::frontend::English::default(),
@@ -205,6 +216,26 @@ impl Kokoro {
         speed: i32,
         options: &RunOptions,
     ) -> Result<Clip> {
+        let (kept, samples, durations) = self.run(phonemes, speed, options)?;
+        let timeline = durations
+            .and_then(|durations| kokoro_timeline(&kept, &durations, &samples, 24000))
+            .unwrap_or_else(|| timeline(&samples, 24000, &kept));
+        Ok(Clip {
+            samples,
+            rate: 24000,
+            phonemes: kept,
+            timeline,
+        })
+    }
+
+    /// The phonemes Kokoro took, its waveform at 24 kHz, and the frames it gave each token,
+    /// when the model can report them: the padding token on each end included.
+    pub fn run(
+        &mut self,
+        phonemes: &str,
+        speed: i32,
+        options: &RunOptions,
+    ) -> Result<(String, Vec<f32>, Option<Vec<i64>>)> {
         let kept: String = phonemes
             .chars()
             .filter(|c| self.vocab.contains_key(c))
@@ -214,26 +245,140 @@ impl Kokoro {
         ids.extend(kept.chars().map(|c| self.vocab[&c]));
         let length = ids.len() - 1;
         ids.push(0);
-        let samples = if length == 0 {
-            Vec::new()
-        } else {
-            let style = self.pack[length * 256..(length + 1) * 256].to_vec();
-            let outputs=self.session.run_with_options(ort::inputs!["input_ids"=>Tensor::from_array(([1,ids.len()],ids))?,"style"=>Tensor::from_array(([1,256],style))?,"speed"=>Tensor::from_array(([1],vec![(speed as f32/100.).clamp(0.5,2.)]))?],options)?;
-            let data = outputs[0].try_extract_tensor::<f32>()?.1;
-            ensure!(
-                data.len() <= 24000 * 60 && data.iter().all(|s| s.is_finite()),
-                "invalid Kokoro waveform"
-            );
-            data.to_vec()
-        };
-        let timeline = timeline(&samples, 24000, &kept);
-        Ok(Clip {
-            samples,
-            rate: 24000,
-            phonemes: kept,
-            timeline,
-        })
+        if length == 0 {
+            return Ok((kept, Vec::new(), None));
+        }
+        let tokens = ids.len();
+        let style = self.pack[length * 256..(length + 1) * 256].to_vec();
+        let outputs=self.session.run_with_options(ort::inputs!["input_ids"=>Tensor::from_array(([1,ids.len()],ids))?,"style"=>Tensor::from_array(([1,256],style))?,"speed"=>Tensor::from_array(([1],vec![(speed as f32/100.).clamp(0.5,2.)]))?],options)?;
+        let data = outputs["waveform"].try_extract_tensor::<f32>()?.1;
+        ensure!(
+            data.len() <= 24000 * 60 && data.iter().all(|s| s.is_finite()),
+            "invalid Kokoro waveform"
+        );
+        let durations = outputs
+            .get(DURATIONS)
+            .and_then(|d| d.try_extract_tensor::<i64>().ok())
+            .map(|(_, d)| d.to_vec())
+            .filter(|d| d.len() == tokens && d.iter().all(|f| *f >= 0));
+        Ok((kept, data.to_vec(), durations))
     }
+}
+
+/// Kokoro's tensor of whole frames per input token, after its speed scaling.
+const DURATIONS: &str = "/encoder/Gather_output_0";
+
+/// Kokoro's decoder writes 600 samples at 24 kHz for each frame of a token's duration.
+const KOKORO_FRAME: f64 = 600. / 24000.;
+
+/// Adds Kokoro's per-token durations to `model`, an ONNX model's bytes, as a graph output. A
+/// protobuf message that appears twice merges, so a trailing graph holding only that output
+/// joins the model's own graph.
+fn add_durations(model: &mut Vec<u8>) {
+    fn field(number: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![number << 3 | 2];
+        let mut n = body.len();
+        while n >= 0x80 {
+            out.push((n as u8 & 0x7f) | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+        out.extend_from_slice(body);
+        out
+    }
+    // ValueInfoProto { name, type: TypeProto { tensor_type: { elem_type: INT64 } } }
+    let mut output = field(1, DURATIONS.as_bytes());
+    output.extend(field(2, &field(1, &[0x08, 7])));
+    model.extend(field(7, &field(12, &output)));
+}
+
+/// Mouth shapes over `samples`, from the frames Kokoro gave each token of `phonemes`,
+/// `durations`, padding included. Every sound starts where its token does; a stress mark, length
+/// mark or word space holds the shape before it, as Kokoro gives them time the spread never did.
+/// Kokoro lays a pause on the sound before it, so the shape before a clause break or the end
+/// closes where its audio goes quiet, and a clause break long enough to show rests the mouth.
+/// `None` when the durations do not fit the phonemes.
+pub fn kokoro_timeline(
+    phonemes: &str,
+    durations: &[i64],
+    samples: &[f32],
+    rate: u32,
+) -> Option<Vec<(f64, f64, u8)>> {
+    let chars: Vec<char> = phonemes.chars().collect();
+    if durations.len() != chars.len() + 2 || rate == 0 {
+        return None;
+    }
+    let step = (rate as usize / 100).max(1);
+    let frame = step as f64 / f64::from(rate);
+    let loud: Vec<bool> = samples
+        .chunks(step)
+        .map(|f| (f.iter().map(|s| s * s).sum::<f32>() / f.len() as f32).sqrt() > 0.01)
+        .collect();
+    let length = samples.len() as f64 / f64::from(rate);
+    let close = |span: &mut (f64, f64, u8)| {
+        let first = (span.0 / frame) as usize;
+        let heard = (first..loud.len())
+            .take_while(|&k| (k as f64) * frame < span.1)
+            .filter(|&k| loud[k])
+            .last()
+            .map_or(span.0, |k| (k + 1) as f64 * frame);
+        span.1 = heard.max(span.0 + 1. / 30.).min(span.1);
+    };
+    let mut spans: Vec<(f64, f64, u8)> = Vec::new();
+    let mut at = durations[0] as f64 * KOKORO_FRAME;
+    for (&c, &frames) in chars.iter().zip(&durations[1..]) {
+        let end = (at + frames as f64 * KOKORO_FRAME).min(length);
+        let pause = c == '\n' || ",.;:!?—…".contains(c);
+        if pause && let Some(last) = spans.last_mut().filter(|last| touches(last.1, at)) {
+            close(last);
+        }
+        if end > at {
+            let rest = pause && end - at >= 2. / 30.;
+            match (sound(c, false, false), spans.last_mut()) {
+                (Some((mouth, ..)), Some(last)) if last.2 == mouth && touches(last.1, at) => {
+                    last.1 = end;
+                }
+                (Some((mouth, ..)), _) => spans.push((at, end, mouth)),
+                (None, Some(last)) if !rest && touches(last.1, at) => last.1 = end,
+                (None, _) => {}
+            }
+        }
+        at = end;
+    }
+    if let Some(last) = spans.last_mut() {
+        close(last);
+    }
+    Some(hold(spans))
+}
+
+/// `spans` with every shape shorter than one 30 Hz audio packet held by the shape before it,
+/// so each shape that remains starts where Kokoro put it and every packet samples it. A lip
+/// seal neither holds a sound nor is held: a short sound after one, or at the very start, joins
+/// the shape after it unless that is a seal too.
+fn hold(spans: Vec<(f64, f64, u8)>) -> Vec<(f64, f64, u8)> {
+    let short = |s: &(f64, f64, u8)| s.2 != 1 && s.1 - s.0 < 1. / 30. - 1e-9;
+    let mut held: Vec<(f64, f64, u8)> = Vec::new();
+    let mut waiting: Option<(f64, f64, u8)> = None;
+    for span in spans {
+        let span = match waiting.take() {
+            Some(early) if span.2 != 1 && touches(early.1, span.0) => (early.0, span.1, span.2),
+            Some(early) => {
+                held.push(early);
+                span
+            }
+            None => span,
+        };
+        match held.last_mut() {
+            Some(last) if last.2 == span.2 && touches(last.1, span.0) => last.1 = span.1,
+            Some(last) if last.2 != 1 && short(&span) && touches(last.1, span.0) => {
+                last.1 = span.1;
+            }
+            _ if short(&span) => waiting = Some(span),
+            _ => held.push(span),
+        }
+    }
+    held.extend(waiting);
+    held
 }
 
 pub enum Engine {
@@ -656,8 +801,12 @@ fn mouth_timeline(
             }
         }
     }
-    // Shapes shorter than two 30 Hz frames join a neighbour, but a lip seal neither absorbs a
-    // sound nor is absorbed: the lips close for the seal alone.
+    settle(spans)
+}
+
+/// `spans` with shapes shorter than two 30 Hz frames joined to a neighbour. A lip seal neither
+/// absorbs a sound nor is absorbed: the lips close for the seal alone.
+fn settle(spans: Vec<(f64, f64, u8)>) -> Vec<(f64, f64, u8)> {
     let mut merged: Vec<(f64, f64, u8)> = Vec::new();
     for span in spans {
         let short = |s: &(f64, f64, u8)| s.1 - s.0 < 2. / 30.;
@@ -1109,5 +1258,101 @@ mod tests {
             empty.contains("has no model.onnx and tokenizer.json"),
             "{empty}"
         );
+    }
+
+    fn heard(seconds: f64) -> Vec<f32> {
+        vec![0.5; (seconds * 24000.) as usize]
+    }
+
+    #[test]
+    fn a_kokoro_shape_before_a_pause_closes_where_its_audio_goes_quiet() {
+        let mut samples = heard(0.2);
+        samples.resize(12000, 0.);
+        let spans = kokoro_timeline("ta.", &[0, 4, 12, 4, 0], &samples, 24000).unwrap();
+        assert!(near(&spans, &[(0., 0.1, 4), (0.1, 0.2, 2)]), "{spans:?}");
+        let mut samples = heard(0.1);
+        samples.resize(12000, 0.);
+        let spans = kokoro_timeline("at.", &[0, 4, 8, 2, 0], &samples, 24000).unwrap();
+        assert!(
+            near(&spans, &[(0., 0.1, 2), (0.1, 0.1 + 1. / 30., 4)]),
+            "{spans:?}"
+        );
+    }
+
+    fn near(spans: &[(f64, f64, u8)], expected: &[(f64, f64, u8)]) -> bool {
+        spans.len() == expected.len()
+            && spans
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9 && a.2 == b.2)
+    }
+
+    #[test]
+    fn a_kokoro_sound_starts_where_its_token_does_after_stress_and_word_spaces() {
+        let spans =
+            kokoro_timeline("tˈa sa", &[0, 2, 3, 4, 4, 3, 4, 0], &heard(1.), 24000).unwrap();
+        let expected = [
+            (0., 0.125, 4),
+            (0.125, 0.325, 2),
+            (0.325, 0.4, 4),
+            (0.4, 0.5, 2),
+        ];
+        assert!(near(&spans, &expected), "{spans:?}");
+    }
+
+    #[test]
+    fn a_kokoro_stress_mark_holds_a_lip_seal_until_its_vowel() {
+        let spans = kokoro_timeline("mˈa", &[2, 4, 3, 6, 2], &heard(1.), 24000).unwrap();
+        assert!(
+            near(&spans, &[(0.05, 0.225, 1), (0.225, 0.375, 2)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn a_long_kokoro_clause_break_rests_and_a_short_one_holds() {
+        let long = kokoro_timeline("a,a", &[0, 4, 4, 4, 0], &heard(1.), 24000).unwrap();
+        assert!(near(&long, &[(0., 0.1, 2), (0.2, 0.3, 2)]), "{long:?}");
+        let short = kokoro_timeline("a,a", &[0, 4, 2, 4, 0], &heard(1.), 24000).unwrap();
+        assert!(near(&short, &[(0., 0.25, 2)]), "{short:?}");
+    }
+
+    #[test]
+    fn a_kokoro_sound_shorter_than_a_packet_is_held_but_a_lip_seal_stays() {
+        let spans = kokoro_timeline("atpa", &[0, 4, 1, 1, 4, 0], &heard(1.), 24000).unwrap();
+        let expected = [(0., 0.125, 2), (0.125, 0.15, 1), (0.15, 0.25, 2)];
+        assert!(near(&spans, &expected), "{spans:?}");
+    }
+
+    #[test]
+    fn a_short_kokoro_sound_after_a_lip_seal_joins_the_next_shape() {
+        let spans = kokoro_timeline("pta", &[0, 2, 1, 4, 0], &heard(1.), 24000).unwrap();
+        assert!(
+            near(&spans, &[(0., 0.05, 1), (0.05, 0.175, 2)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn kokoro_timing_stops_at_the_end_of_the_audio() {
+        let spans = kokoro_timeline("ma", &[0, 4, 40, 0], &heard(0.5), 24000).unwrap();
+        assert!(near(&spans, &[(0., 0.1, 1), (0.1, 0.5, 2)]), "{spans:?}");
+    }
+
+    #[test]
+    fn kokoro_durations_that_do_not_fit_the_phonemes_give_no_timeline() {
+        assert!(kokoro_timeline("ab", &[0, 1, 1], &heard(1.), 24000).is_none());
+        assert!(kokoro_timeline("ab", &[0, 1, 1, 1, 0], &heard(1.), 24000).is_none());
+    }
+
+    #[test]
+    fn the_durations_output_merges_into_the_model_graph() {
+        let mut model = vec![1, 2];
+        add_durations(&mut model);
+        let name = DURATIONS.len() as u8;
+        let mut expected = vec![1, 2, 0x3a, name + 10, 0x62, name + 8, 0x0a, name];
+        expected.extend_from_slice(DURATIONS.as_bytes());
+        expected.extend_from_slice(&[0x12, 4, 0x0a, 2, 0x08, 7]);
+        assert_eq!(model, expected);
     }
 }
