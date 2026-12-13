@@ -153,6 +153,10 @@ class DragonArt(unittest.TestCase):
                 self.assertGreater(int(strip[cy,f*300+cx,3]),180,'mouth on transparent pixels')
                 rest=(i*17+f)*8
                 self.assertFalse(a[rest//16*36:rest//16*36+36,rest%16*48:rest%16*48+48,3].any())
+            for f in range(1,16):
+                # A lone jump away from both neighbours puts the patch on a cheek while the drawn smile stays.
+                away=[np.hypot(row[f][0]-row[g][0],row[f][1]-row[g][1]) for g in (f-1,f+1)]
+                self.assertLessEqual(min(away),8,'%s frame %d mouth leaves the face'%(self.meta[i]['name'],f))
 
     def test_registered_transition_endpoints_and_texture_budget(self):
         old=Image.open(pack.ART/'legacy-body.webp')

@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 
-def eyes(rgba):
+def eyes(rgba,prior=None):
     a=np.asarray(rgba)
     peach=((a[:,:,0].astype(float)>a[:,:,1]*1.05)&(a[:,:,0].astype(float)>a[:,:,2]*.95)&(a[:,:,0]>150)&(a[:,:,3]>180)).astype('uint8')
     n,_,stats,_=cv2.connectedComponentsWithStats(peach)
@@ -18,11 +18,15 @@ def eyes(rgba):
         if 18<dx<65 and dy<24:
             midpoint=(centers[i]+centers[j])/2
             score=abs(midpoint[1]-(y+h*.6))+.3*abs(midpoint[0]-(x+w*.5))+.2*dy-.4*(stats[i,4]+stats[j,4])
+            if prior is not None:
+                # In a moving strip the face travels a few pixels per frame, so a pair far from the
+                # previous frame's face is a wing or tail edge standing in for an eye.
+                score+=4*np.linalg.norm(midpoint-prior)
             pairs.append((score,i,j))
     if not pairs:
         # A very short blurred interval may merge the pupils. Keep the inferred
         # features within the actual head rather than selecting a dark tail rim.
-        cx,cy=x+w*.5,y+h*.6
+        cx,cy=prior if prior is not None else (x+w*.5,y+h*.6)
         return np.array([[cx-16,cy],[cx+16,cy]],dtype=float)
     _,i,j=min(pairs)
     return centers[[i,j]][np.argsort(centers[[i,j],0])]

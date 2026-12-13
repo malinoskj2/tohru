@@ -11,16 +11,20 @@ ART=ROOT/'tools/dragon/art'
 OUT=ROOT/'shell/assistant/dragon'
 
 
-def mouth_center(rgba):
-    mask=((rgba[:,:,0]<150)&(rgba[:,:,1]<110)&(rgba[:,:,2]<165)&(rgba[:,:,3]>200)).astype('uint8')
+def mouth_center(rgba,prior=None):
+    dark=(rgba[:,:,0]<150)&(rgba[:,:,1]<110)&(rgba[:,:,2]<165)
+    # Interpolated drawings soften the smile to a faint line that only stands out against the skin around it.
+    gray=rgba[:,:,:3].astype('float32').mean(axis=2)
+    line=cv2.GaussianBlur(gray,(0,0),5)-gray>14
+    mask=((dark|line)&(rgba[:,:,3]>200)).astype('uint8')
     n,labels,stats,centers=cv2.connectedComponentsWithStats(mask)
-    points=eyes(rgba)
+    points=eyes(rgba,prior)
     expected=points.mean(axis=0)+[1,10]
-    candidates=[j for j in range(1,n) if min(np.linalg.norm(centers[j]-e) for e in points)>8 and np.linalg.norm(centers[j]-expected)<12]
+    candidates=[j for j in range(1,n) if stats[j,4]>=3 and min(np.linalg.norm(centers[j]-e) for e in points)>8 and np.linalg.norm(centers[j]-expected)<14]
     center=centers[min(candidates,key=lambda j:np.linalg.norm(centers[j]-expected))] if candidates else expected
     points=points[np.argsort(points[:,0])]
     angle=float(np.degrees(np.arctan2(*(points[1]-points[0])[::-1])))
-    return center,angle
+    return center,angle,points.mean(axis=0)
 
 
 def patches(im,center,angle):
@@ -47,14 +51,19 @@ def patches(im,center,angle):
 
 
 def main():
-    meta=json.loads((ART/'poses.json').read_text());atlas=Image.new('RGBA',(16*48,170*36));registration=[]
+    meta=json.loads((ART/'poses.json').read_text())
+    # Crossfaded drawings show two faint faces; their mouths are measured by hand like the endpoints.
+    overrides=json.loads((ART/'travel-overrides.json').read_text())
+    atlas=Image.new('RGBA',(16*48,170*36));registration=[]
     for i,m in enumerate(meta):
-        strip=Image.open(ART/'transitions'/(m['name']+'.webp'));row=[]
+        strip=Image.open(ART/'transitions'/(m['name']+'.webp'));row=[];face=None
         for f in range(17):
-            im=strip.crop((f*300,0,(f+1)*300,300));center,angle=mouth_center(np.array(im))
+            im=strip.crop((f*300,0,(f+1)*300,300));center,angle,face=mouth_center(np.array(im),face)
             # Endpoints use the hand-measured registrations.
             if f==0:center,angle=np.array([107,109]),-10
             elif f==16:center,angle=np.array(m['mouth']),angle
+            elif str(f) in overrides.get(m['name'],{}):
+                x,y,angle=overrides[m['name']][str(f)];center=np.array([x,y]);face=center-[1,10]
             images,anchor=patches(im,center,angle);row.append(anchor)
             for v,cell in enumerate(images):
                 n=(i*17+f)*8+v;atlas.paste(cell,(n%16*48,n//16*36))

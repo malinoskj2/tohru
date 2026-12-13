@@ -20,7 +20,7 @@ lua tests/assistant/voice-controller.lua
 
 Packing writes the runtime body/face sheets, generated Luau metadata and the packing report. It calls no models. Body cells are 240 px, displayed at 150 logical px. The 24 × 24 grid stays within a 16384 px texture at display scales through 4×. The older 300 px frames are resampled once. All body states share one preloaded texture to avoid image-switch blanks. New packer writes stage under `.tmp/full-body/packing` and replace the completed runtime files.
 
-`travel-mouths.py` also builds a small native mouth patch for every moving frame, including the reverse path. It finds eyes inside the peach head so dark tail/wing edges cannot become face anchors.
+`travel-mouths.py` also builds a small native mouth patch for every moving frame, including the reverse path. It finds eyes inside the peach head so dark tail/wing edges cannot become face anchors, follows the face from frame to frame along each strip, and takes the mouths of crossfaded drawings that show two faint faces from `art/travel-overrides.json`.
 
 The native capture set includes normal speech settling as well as interruption and reduced-motion recovery.
 
