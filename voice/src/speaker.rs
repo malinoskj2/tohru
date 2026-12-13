@@ -133,6 +133,21 @@ fn yield_point(samples: &[f32], rate: u32, index: usize) -> (usize, usize) {
     (stop, fade.min(samples.len() - stop))
 }
 
+/// The mouth shape at `from`, the packet's sample point, unless a lip seal falls wholly between it
+/// and the next packet's at `to`: a brief /b p/ that no packet samples still closes this one.
+fn packet_mouth(timeline: &[(f64, f64, u8)], from: f64, to: f64) -> u8 {
+    if timeline
+        .iter()
+        .any(|(a, b, m)| *m == 1 && from < *a && *b <= to)
+    {
+        return 1;
+    }
+    timeline
+        .iter()
+        .find(|(a, b, _)| *a <= from && from < *b)
+        .map_or(0, |(_, _, m)| *m)
+}
+
 /// A streamed piece's mouth shapes, from the sentence's phonemes spread over an estimated length.
 fn piece_timeline(samples: &[f32], rate: u32, phonemes: &str, offset: f64) -> Vec<(f64, f64, u8)> {
     let chars: Vec<char> = phonemes.chars().collect();
@@ -1186,11 +1201,11 @@ impl Control {
                     state.recent.push((now, rms));
                 }
                 let time = index as f64 / rate as f64 + 0.04;
-                let mouth = clip
-                    .timeline
-                    .iter()
-                    .find(|(a, b, _)| *a <= time && time < *b)
-                    .map_or(0, |(_, _, m)| *m);
+                let mouth = packet_mouth(
+                    &clip.timeline,
+                    time,
+                    time + chunk.len() as f64 / rate as f64,
+                );
                 let level = if rms < 0.0001 {
                     0.
                 } else {
@@ -1233,6 +1248,22 @@ impl Control {
 mod tests {
     use super::*;
     use crate::protocol::{capture, captured};
+
+    #[test]
+    fn a_short_seal_between_packet_starts_still_closes_the_packet() {
+        let timeline = [
+            (0.0, 0.05, 2),
+            (0.05, 0.07, 1),
+            (0.07, 0.2, 3),
+            (0.2, 0.3, 1),
+        ];
+        assert_eq!(packet_mouth(&timeline, 0.04, 0.04 + 1. / 30.), 1);
+        assert_eq!(packet_mouth(&timeline, 0.0, 1. / 30.), 2);
+        assert_eq!(packet_mouth(&timeline, 0.08, 0.08 + 1. / 30.), 3);
+        // A seal the next packet samples waits for it.
+        assert_eq!(packet_mouth(&timeline, 0.18, 0.18 + 1. / 30.), 3);
+        assert_eq!(packet_mouth(&timeline, 0.4, 0.4 + 1. / 30.), 0);
+    }
 
     #[test]
     fn the_echo_cancel_sink_is_chosen_but_never_a_monitor() {

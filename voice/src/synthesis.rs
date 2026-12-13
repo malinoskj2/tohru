@@ -352,15 +352,22 @@ fn sound(c: char, stressed: bool, glide: bool) -> Option<Sound> {
     Some((mouth, length))
 }
 
-/// For each silence in `pauses`, the clause it ends: the order-preserving pairing nearest to
-/// where an even spread of the sounds would place each clause break.
+/// Whether two times are the same boundary.
+fn touches(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+/// For each silence centred at `pauses`, the clause it ends, if any: the order-preserving
+/// pairing nearest to where an even spread of the sounds would place each clause break. A
+/// silence further than `reach` from every break it could take is left inside its clause, so a
+/// break the voice did not pause on never pulls a pause from elsewhere in the speech.
 fn matched_breaks(
     clauses: &[Vec<Sound>],
-    pauses: &[(usize, usize)],
+    pauses: &[f64],
     start: f64,
     end: f64,
-    seconds: &dyn Fn(usize) -> f64,
-) -> Vec<usize> {
+    reach: f64,
+) -> Vec<Option<usize>> {
     let weights: Vec<f64> = clauses
         .iter()
         .map(|c| c.iter().map(|(_, w)| w).sum())
@@ -375,24 +382,33 @@ fn matched_breaks(
         })
         .collect();
     let (p, b) = (pauses.len(), expected.len());
-    // cost[i][j]: the first i pauses paired among the first j breaks.
-    let mut cost = vec![vec![f64::INFINITY; b + 1]; p + 1];
-    cost[0].fill(0.);
+    // cost[i][j]: the first i pauses placed among the first j breaks, each pause either paired
+    // with a break at its distance or left unpaired at `reach`.
+    let mut cost = vec![vec![0.; b + 1]; p + 1];
     for i in 1..=p {
-        let (a, z) = pauses[i - 1];
-        let centre = (seconds(a) + seconds(z)) / 2.;
-        for j in i..=b {
-            cost[i][j] = cost[i][j - 1].min(cost[i - 1][j - 1] + (centre - expected[j - 1]).abs());
+        cost[i][0] = i as f64 * reach;
+        for j in 1..=b {
+            let paired = cost[i - 1][j - 1] + (pauses[i - 1] - expected[j - 1]).abs();
+            cost[i][j] = cost[i][j - 1].min(cost[i - 1][j] + reach).min(paired);
         }
     }
-    let mut pairs = vec![0; p];
-    let mut j = b;
-    for i in (1..=p).rev() {
-        while j > i && cost[i][j] == cost[i][j - 1] {
+    let mut pairs = vec![None; p];
+    let (mut i, mut j) = (p, b);
+    while i > 0 {
+        if j > 0 && touches(cost[i][j], cost[i][j - 1]) {
             j -= 1;
+        } else if j > 0
+            && touches(
+                cost[i][j],
+                cost[i - 1][j - 1] + (pauses[i - 1] - expected[j - 1]).abs(),
+            )
+        {
+            pairs[i - 1] = Some(j - 1);
+            i -= 1;
+            j -= 1;
+        } else {
+            i -= 1;
         }
-        pairs[i - 1] = j - 1;
-        j -= 1;
     }
     pairs
 }
@@ -402,6 +418,9 @@ fn matched_breaks(
 /// silences, so a pause never drags the sounds around it out of step.
 pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8)> {
     const PAUSE_FRAMES: usize = 8;
+    // How far a silence may sit from where a clause break is expected and still be its pause.
+    const PAUSE_REACH: f64 = 0.25;
+    const PAUSE_SHARE: f64 = 0.2;
     let step = (rate as usize / 100).max(1);
     let loud: Vec<bool> = samples
         .chunks(step)
@@ -468,19 +487,19 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
     pauses.sort_by_key(|(a, b)| std::cmp::Reverse(b - a));
     pauses.truncate(clauses.len() - 1);
     pauses.sort_unstable();
-    let breaks = matched_breaks(
-        &clauses,
-        &pauses,
-        seconds(first),
-        seconds(last + 1),
-        &seconds,
-    );
+    let centres: Vec<f64> = pauses
+        .iter()
+        .map(|&(a, b)| (seconds(a) + seconds(b)) / 2.)
+        .collect();
+    let (from, to) = (seconds(first), seconds(last + 1));
+    let reach = PAUSE_REACH.max(PAUSE_SHARE * (to - from));
+    let breaks = matched_breaks(&clauses, &centres, from, to, reach);
 
     // Each paired break ends a stretch of voiced audio; unpaired ones share their neighbours'.
     let mut groups: Vec<(f64, f64, Vec<Sound>)> = vec![(seconds(first), 0., Vec::new())];
     for (index, clause) in clauses.into_iter().enumerate() {
         groups.last_mut().unwrap().2.extend(clause);
-        if let Some(pause) = breaks.iter().position(|b| *b == index) {
+        if let Some(pause) = breaks.iter().position(|b| *b == Some(index)) {
             let (a, b) = pauses[pause];
             groups.last_mut().unwrap().1 = seconds(a);
             groups.push((seconds(b), 0., Vec::new()));
@@ -495,7 +514,7 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
         for (mouth, w) in sounds {
             let next = at + w * (to - from) / total;
             match spans.last_mut() {
-                Some(last) if last.2 == mouth && (last.1 - at).abs() < 1e-9 => last.1 = next,
+                Some(last) if last.2 == mouth && touches(last.1, at) => last.1 = next,
                 _ => spans.push((at, next, mouth)),
             }
             at = next;
@@ -510,7 +529,7 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
             Some(last)
                 if last.2 != 1
                     && span.2 != 1
-                    && (last.1 - span.0).abs() < 1e-9
+                    && touches(last.1, span.0)
                     && (short(&span) || short(last)) =>
             {
                 if span.1 - span.0 > last.1 - last.0 {
@@ -521,9 +540,7 @@ pub fn timeline(samples: &[f32], rate: u32, phonemes: &str) -> Vec<(f64, f64, u8
             _ => merged.push(span),
         }
         let n = merged.len();
-        if n > 1
-            && merged[n - 2].2 == merged[n - 1].2
-            && (merged[n - 2].1 - merged[n - 1].0).abs() < 1e-9
+        if n > 1 && merged[n - 2].2 == merged[n - 1].2 && touches(merged[n - 2].1, merged[n - 1].0)
         {
             merged[n - 2].1 = merged[n - 1].1;
             merged.pop();
@@ -599,6 +616,16 @@ mod tests {
         let spans = timeline(&audio, 24000, "pˈɑː mˈiː");
         assert_eq!(spans.first().map(|s| s.0), Some(0.1));
         assert_eq!(spans.last().map(|s| s.1), Some(1.1));
+    }
+
+    #[test]
+    fn a_gap_far_from_an_unpaused_comma_stays_inside_its_clause() {
+        // The comma after "pˈɑː" gets no pause; the only gap sits late in the second clause.
+        let audio = voiced(&[(0.10, 1.10), (1.19, 1.40)], 1.5);
+        let spans = timeline(&audio, 24000, "pˈɑː, mˈiː tˈuː mˈoʊ");
+        let first_seal = seals(&spans)[1];
+        assert!((350. ..=550.).contains(&first_seal.0), "{spans:?}");
+        assert!(spans.iter().any(|s| s.2 == 2 && s.1 < 0.6), "{spans:?}");
     }
 
     #[test]
