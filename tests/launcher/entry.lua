@@ -4,6 +4,10 @@ _G.fact={launcher_visible=false,launcher_closing=false,launcher_outputs_known=fa
 _G.text={launcher_outputs="",["screen.0.name"]="DP-1",["screen.1.name"]="DP-2"}
 _G.model={}
 _G.on=function(name,fn)events[name]=fn end
+local timers,timer_id={},0
+_G.after=function(ms,fn)assert(ms>0);timer_id=timer_id+1;timers[timer_id]=fn;return timer_id end
+_G.cancel=function(id)timers[id]=nil end
+local function settle()local due=timers;timers={};for _,fn in pairs(due)do fn()end end
 local said
 _G.sys={ask=function(name)assert(name=="files.read");return {}end,call=function(name,role,request)if name=="say" then said=role.." "..request end end,watch=function(name,fn)watches[name]=fn;return true end}
 -- Native scene entry returns no value. Execute just the chunk.
@@ -40,12 +44,25 @@ events.blur();events.focus()
 assert(fact.launcher_visible and fact.launcher_focus_armed)
 -- A focused visible VM reload preserves ownership: real subsequent blur closes.
 events,watches={},{};run();assert(fact.launcher_focus_armed)
-events.blur();assert(not fact.launcher_visible and fact.launcher_closing)
-local token=fact.launcher_close_token;events.blur();assert(fact.launcher_close_token==token)
+events.blur();assert(fact.launcher_visible);settle();assert(not fact.launcher_visible and fact.launcher_closing)
+local token=fact.launcher_close_token;events.blur();settle();assert(fact.launcher_close_token==token)
 -- Focus gained while closed cannot arm a later open.
-events.focus();events.launcher_open();events.blur();assert(fact.launcher_visible)
-events.focus();events.blur();assert(not fact.launcher_visible)
+events.focus();events.launcher_open();events.blur();settle();assert(fact.launcher_visible)
+events.focus();events.blur();settle();assert(not fact.launcher_visible)
 events.launcher_open();events.focus();events.launcher_open()
 assert(fact.launcher_focus_armed)
-events.blur();assert(not fact.launcher_visible)
+events.blur();settle();assert(not fact.launcher_visible)
 print("Actual entry ignores old-role blur before new focus, retains real blur dismissal and reload ownership")
+-- Sway re-focuses a layer that turns from on-demand to exclusive with a leave and an
+-- enter in one dispatch, just after the first open gained the keyboard.
+events.launcher_close();events.launcher_unmap(fact.launcher_close_token)
+events.launcher_open();events.focus();events.blur();events.focus();settle()
+assert(fact.launcher_visible and fact.launcher_focus_armed)
+-- A real click-away is a blur that no focus follows: it still closes.
+events.blur();assert(fact.launcher_visible);settle();assert(not fact.launcher_visible)
+-- A blur still settling cannot close the next open.
+events.launcher_unmap(fact.launcher_close_token)
+events.launcher_open();events.focus();events.blur();events.launcher_close();events.launcher_open();settle()
+assert(fact.launcher_visible)
+events.focus();events.blur();events.blur();settle();assert(not fact.launcher_visible)
+print("Actual entry keeps the launcher through a leave and enter on refocus, and closes on a blur no focus follows")

@@ -236,13 +236,7 @@ fi
 widget launcher tohru-launcher launcher_visible "tohru launcher open" ""
 # The query is read back over IPC, so a blinking caret cannot pass or fail this. Keyboard
 # focus arrives a moment after the launcher maps, so the first letter is retried until it lands.
-# A slow software renderer can lose the first focus and close the launcher, so it is reopened.
 for _ in $(seq 20); do
-    if ! is tohru-launcher launcher_visible true; then
-        log "note: the launcher closed before taking text; reopening"
-        tohru launcher open >> "$out/cli.log" 2>&1
-        wait_for_quietly 15 is tohru-launcher launcher_visible true
-    fi
     is tohru-launcher launcher_query "" || { wtype -k Escape; wait_for_quietly 2 is tohru-launcher launcher_query ""; }
     wtype t
     wait_for_quietly 1 is tohru-launcher launcher_query t && break

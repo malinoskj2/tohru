@@ -1,4 +1,5 @@
 -- `rail` is the sidebar's ribbon (bar/rail.luau as rail 0, a slot per tab).
+local BLUR_SETTLE_MS = 250
 return function(make_usage, search, geometry, output, rail)
     local names = {"Home", "Create", "Code", "Media", "Web", "Office", "System"}
     local ok, saved = pcall(sys.ask, "files.read", "launcher.json", "json")
@@ -113,7 +114,16 @@ return function(make_usage, search, geometry, output, rail)
         fact.launcher_bar_state = state
         pcall(sys.call, "say", "tohru", "emit launcher_bar " .. state)
     end
+    -- Sway re-focuses a layer that turns exclusive with a leave and an enter in
+    -- one dispatch. Pleamar asks on-demand while the query field is not laid out
+    -- yet, so the first open gains the keyboard, then goes exclusive and gets that
+    -- leave right after: a blur only closes once no focus follows it.
+    local blur_pending = nil
+    local function settle_blur()
+        if blur_pending then cancel(blur_pending); blur_pending = nil end
+    end
     local function show()
+        settle_blur()
         -- Repeated open keeps the same focused native role: no fresh enter is
         -- promised. A closed-to-open cycle must establish ownership anew.
         if not fact.launcher_visible then fact.launcher_focus_armed = false end
@@ -126,6 +136,7 @@ return function(make_usage, search, geometry, output, rail)
         if not was then bar(1) end
     end
     local function hide()
+        settle_blur()
         fact.launcher_focus_armed = false; fact.launcher_visible = false; close_menu(); if output then output.close() end
         bar(3)
     end
@@ -134,6 +145,7 @@ return function(make_usage, search, geometry, output, rail)
     -- replacement. Reset on closed-to-open/hide; preserve repeated visible
     -- open and VM reload ownership because neither promises a fresh enter.
     on("focus", function()
+        settle_blur()
         if fact.launcher_visible then fact.launcher_focus_armed = true; if fact.launcher_bar_state == 1 then bar(2) end end
     end)
     on("launcher_mapped", function() if fact.launcher_visible and fact.launcher_bar_state == 1 then bar(2) end end)
@@ -142,7 +154,12 @@ return function(make_usage, search, geometry, output, rail)
     on("blur", function()
         local owned = fact.launcher_focus_armed
         fact.launcher_focus_armed = false
-        if owned and fact.launcher_visible then hide() end
+        if owned and fact.launcher_visible and not blur_pending then
+            blur_pending = after(BLUR_SETTLE_MS, function()
+                blur_pending = nil
+                if fact.launcher_visible and not fact.launcher_focus_armed then hide() end
+            end)
+        end
     end)
     on("launcher_open", show)
     on("launcher_close", hide)
