@@ -337,7 +337,7 @@ fn kokoro_timeline(
             .map_or(span.0, |k| (k + 1) as f64 * frame);
         span.1 = heard.max(span.0 + 1. / 30.).min(span.1);
     };
-    let at = |frames: i64| (frames as f64 * KOKORO_FRAME - KOKORO_LEAD).clamp(0., length);
+    let at = |frames: i64| (frames as f64 * KOKORO_FRAME - KOKORO_LEAD).min(length);
     let mut spans: Vec<(f64, f64, u8)> = Vec::new();
     let mut frames = durations[0];
     let mut stress: Option<f64> = None;
@@ -365,6 +365,7 @@ fn kokoro_timeline(
             }
         }
     }
+    open(&mut spans, length);
     if let Some(last) = spans.last_mut() {
         close(last);
     }
@@ -377,6 +378,27 @@ fn kokoro_timeline(
         }
     }
     Some(hold(spans))
+}
+
+/// Starts the shapes Kokoro put before the audio at its start. A lip seal there keeps its own
+/// length, so a short padding never skips the opening seal; any other shape keeps its end, and
+/// one that ends before the audio is dropped.
+fn open(spans: &mut Vec<(f64, f64, u8)>, length: f64) {
+    while let Some(first) = spans.first_mut().filter(|first| first.0 < 0.) {
+        if first.2 == 1 {
+            first.1 = first.1.max(first.1 - first.0).min(length);
+        }
+        first.0 = 0.;
+        if first.1 <= 0. {
+            spans.remove(0);
+            continue;
+        }
+        let end = first.1;
+        for span in &mut spans[1..] {
+            span.0 = span.0.max(end);
+        }
+        spans.retain(|span| span.1 > span.0);
+    }
 }
 
 /// `spans` with every shape shorter than one 30 Hz audio packet held by the shape before it,
@@ -1320,6 +1342,15 @@ mod tests {
         let spans = kokoro_timeline("ma", &[4, 4, 4, 0], &heard_after(0.05, 1.), 24000).unwrap();
         assert!(
             near(&spans, &[(0.05, 0.15, 1), (0.15, 0.25, 2)]),
+            "{spans:?}"
+        );
+    }
+
+    #[test]
+    fn an_opening_lip_seal_after_a_short_padding_keeps_its_own_length() {
+        let spans = kokoro_timeline("pa", &[1, 1, 4, 0], &heard(1.), 24000).unwrap();
+        assert!(
+            near(&spans, &[(0., 0.025, 1), (0.025, 0.1, 2)]),
             "{spans:?}"
         );
     }
