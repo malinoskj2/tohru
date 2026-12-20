@@ -170,7 +170,7 @@ For the wrap, the actor travels inside one native surface below applications thr
 
 #### Reproducing the native fixtures
 
-From the checkout, run the following with Lua 5.4 and Python 3. The recording command uses a sandbox with its private nested Hyprland output set to 1920×1080, a built Tohru Pleamar 0.8.13 executable, foot, jq and wf-recorder. Set `FLIGHT_RUNTIME` to that executable and `FLIGHT_RECORDER` if wf-recorder is outside PATH. Use the site's resource admission wrapper on Slurm.
+From the checkout, run the following with Lua 5.4 and Python 3. The recording command uses a sandbox with its private nested Hyprland output set to 1920×1080, a built Tohru Pleamar 0.8.16 executable, foot, jq and wf-recorder. Set `FLIGHT_RUNTIME` to that executable and `FLIGHT_RECORDER` if wf-recorder is outside PATH. Use the site's resource admission wrapper on Slurm.
 
 ```sh
 lua tests/assistant/flight.lua

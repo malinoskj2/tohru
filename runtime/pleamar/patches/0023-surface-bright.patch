@@ -140,7 +140,7 @@ index 24ac239..ca0cec7 100644
                      let h = h.0 as usize;
                      if (facts[h] - share).abs() > 0.001 {
                          facts[h] = share;
-@@ -10789,3 +10789,11 @@ mod double_press_tests {
+@@ -10894,6 +10894,14 @@ mod double_press_tests {
          assert!(carry_starts((100.0, 20.0), (90.0, 30.0)));
      }
  }
@@ -152,6 +152,9 @@ index 24ac239..ca0cec7 100644
 +        None => scene.surfaces.get(view.surface).and_then(|s| s.bright),
 +    }
 +}
+ 
+ #[cfg(test)]
+ mod walk_motion_tests {
 diff --git a/src/scene.rs b/src/scene.rs
 index 13beb4b..7dd1366 100644
 --- a/src/scene.rs

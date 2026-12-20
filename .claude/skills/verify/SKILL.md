@@ -23,7 +23,7 @@ Run from the checkout under test. Pick the smallest journey that covers the chan
 
 ## Launch
 
-Desktop runs take the patched Pleamar 0.8.13 executable explicitly and a GPU
+Desktop runs take the patched Pleamar 0.8.16 executable explicitly and a GPU
 reservation held through cleanup:
 
 ```sh

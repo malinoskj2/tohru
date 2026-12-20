@@ -28,7 +28,7 @@ and audio are scripted. It does not prove live Home, desktop UX or hearing.
 `tools/verify/desktop.py run --feature calendar|settings|screens --runtime PLEAMAR` owns
 launch, instance doctor, drive, capture and cleanup in one foreground process.
 Run it inside `gpu-run --vram 4GiB` (or directly when `GPU_LEASE_ID` is set); it
-refuses to drive without a lease. Pass the patched Pleamar 0.8.13 executable
+refuses to drive without a lease. Pass the patched Pleamar 0.8.16 executable
 explicitly, never the first store match or stock Pleamar.
 `tools/verify/desktop.py doctor --runtime PLEAMAR` is the read-only prerequisite
 check (tools, capability marker, hashes); it does not claim an instance is healthy.

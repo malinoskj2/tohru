@@ -25,11 +25,11 @@ optdepends=('hyprland: the tested compositor'
             'grim: screenshots of outputs'
             'python: optional standalone helpers')
 options=('!lto')
-_pleamar_rev=e71fcd41112805d5dd50cafaf8fb204b27f453a1
+_pleamar_rev=12142614a58d1bb77b96d7ffc96a7b5a6a01be51
 source=("$pkgname-$_version.tar.gz::$url/archive/refs/tags/v$_version.tar.gz"
         "pleamar-$_pleamar_rev.tar.gz::https://github.com/k4ditano/pleamar/archive/$_pleamar_rev.tar.gz")
 sha256sums=('SKIP'
-            '234ddd2417291fae06abac0a90e32802cfc8bdfec6541eac04746b5104562fc4')
+            'f0593e56e5d9c7ac7e1b211b9637762cda276f80527efcc039c951c0b28b8616')
 
 prepare() {
   cd "$pkgname-$_version"

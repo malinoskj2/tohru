@@ -60,7 +60,7 @@ Requests report that Pleamar accepted them, not that the action finished. If no 
 
 ## Runtime patches
 
-`runtime/pleamar/pin.json` pins Pleamar 0.8.13 at `e71fcd41112805d5dd50cafaf8fb204b27f453a1`. Both `runtime/pleamar/prepare.sh` and `nix/default.nix` apply the patches in `runtime/pleamar/patches/` in name order:
+`runtime/pleamar/pin.json` pins Pleamar 0.8.16 at `12142614a58d1bb77b96d7ffc96a7b5a6a01be51`. Both `runtime/pleamar/prepare.sh` and `nix/default.nix` apply the patches in `runtime/pleamar/patches/` in name order:
 
 | Patch | Change |
 |---|---|

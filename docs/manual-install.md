@@ -1,6 +1,6 @@
 # Building and running without Nix
 
-Tohru runs on a patched Pleamar 0.8.13. Stock Pleamar will not run the bar, so you either download it with a Tohru release or build it from this repository. This path is less tested than the Nix package.
+Tohru runs on a patched Pleamar 0.8.16. Stock Pleamar will not run the bar, so you either download it with a Tohru release or build it from this repository. This path is less tested than the Nix package.
 
 ## Requirements
 
@@ -58,7 +58,7 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml
 ln -sfn ../.tmp/pleamar-runtime/target/release/pleamar bin/pleamar
 ```
 
-`prepare.sh` downloads the Pleamar archive named in `runtime/pleamar/pin.json` (revision `e71fcd41112805d5dd50cafaf8fb204b27f453a1`), checks its SHA-256 against the pin, applies every patch in `runtime/pleamar/patches/` in name order, copies in the `tohru-shell` library and the Luau bindings, and replaces the lock file. It writes to `.tmp/pleamar-runtime` unless you pass another destination as its only argument, and refuses to overwrite an existing one. Delete the old destination to prepare again.
+`prepare.sh` downloads the Pleamar archive named in `runtime/pleamar/pin.json` (revision `12142614a58d1bb77b96d7ffc96a7b5a6a01be51`), checks its SHA-256 against the pin, applies every patch in `runtime/pleamar/patches/` in name order, copies in the `tohru-shell` library and the Luau bindings, and replaces the lock file. It writes to `.tmp/pleamar-runtime` unless you pass another destination as its only argument, and refuses to overwrite an existing one. Delete the old destination to prepare again.
 
 The binary is `.tmp/pleamar-runtime/target/release/pleamar`. To run the tests that cover Tohru's additions:
 

@@ -3,7 +3,7 @@
 This folder holds the Rust side of Tohru:
 
 - the `tohru-shell` crate (`Cargo.toml`, `src/`, `tests/`), which keeps state that has to outlive a scene's Luau logic;
-- `pleamar/`, everything that turns Pleamar 0.8.13 into the runtime Tohru needs.
+- `pleamar/`, everything that turns Pleamar 0.8.16 into the runtime Tohru needs.
 
 ## The `tohru-shell` crate
 
@@ -22,7 +22,7 @@ cargo test --locked --manifest-path runtime/Cargo.toml
 
 | Path | Contents |
 |---|---|
-| `pleamar/pin.json` | Upstream repository, version 0.8.13, revision `e71fcd41112805d5dd50cafaf8fb204b27f453a1`, archive URL and hash |
+| `pleamar/pin.json` | Upstream repository, version 0.8.16, revision `12142614a58d1bb77b96d7ffc96a7b5a6a01be51`, archive URL and hash |
 | `pleamar/patches/` | Tohru's patches, applied in name order. [docs/architecture.md](../docs/architecture.md#runtime-patches) lists what each one does |
 | `pleamar/bindings/` | The Luau globals, copied into the Pleamar tree as `src/tohru_settings.rs` and `src/tohru_info.rs` |
 | `pleamar/Cargo.lock` | Replaces Pleamar's lock file. It must contain every package in `runtime/Cargo.lock`; `python3 tests/packaging-locks.py` checks this |

@@ -49,7 +49,7 @@ in explicitly Tohru-owned mode only, `try-restart` refreshes an already active
 
 ## Real inactivity and lifecycle
 
-The pinned Pleamar 0.8.13 source has no maintained native idle-observer binding.
+The pinned Pleamar 0.8.16 source has no maintained native idle-observer binding.
 The helper uses compositor `ext_idle_notifier_v1` notifications through
 maintained swayidle, never chat timestamps, elapsed-time guesses or raw input.
 

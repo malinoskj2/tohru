@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/k4ditano/pleamar",
-  "version": "0.8.13",
-  "revision": "e71fcd41112805d5dd50cafaf8fb204b27f453a1",
-  "archive": "https://github.com/k4ditano/pleamar/archive/e71fcd41112805d5dd50cafaf8fb204b27f453a1.tar.gz",
-  "hash": "sha256-I03dJBcpH64Gq6wKkOMoAs/Ivf7GVB6sBHRrUQRWL8Q=",
-  "checked_head": "2026-12-11"
+  "version": "0.8.16",
+  "revision": "12142614a58d1bb77b96d7ffc96a7b5a6a01be51",
+  "archive": "https://github.com/k4ditano/pleamar/archive/12142614a58d1bb77b96d7ffc96a7b5a6a01be51.tar.gz",
+  "hash": "sha256-8Fk+VuXZx6x+GyEbljd2LNonb4BSfvzAOclRwLKLhhY=",
+  "checked_head": "2026-12-20"
 }

@@ -9,7 +9,7 @@
   <a href="flake.nix"><img src="https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white" alt="Nix flake"></a>
   <a href="#status"><img src="https://img.shields.io/badge/platform-x86__64%20%7C%20aarch64--linux-lightgrey" alt="Platform: x86_64-linux and aarch64-linux"></a>
   <a href="hyprland/README.md"><img src="https://img.shields.io/badge/Hyprland-0.57.2-58E1FF" alt="Hyprland 0.57.2"></a>
-  <a href="runtime/pleamar/pin.json"><img src="https://img.shields.io/badge/Pleamar-0.8.13-1f6feb" alt="Pleamar 0.8.13"></a>
+  <a href="runtime/pleamar/pin.json"><img src="https://img.shields.io/badge/Pleamar-0.8.16-1f6feb" alt="Pleamar 0.8.16"></a>
   <a href="#status"><img src="https://img.shields.io/badge/status-experimental-orange" alt="Status: experimental"></a>
 </p>
 
@@ -17,7 +17,7 @@
   <b>A glassy Linux Wayland desktop shell, written as <a href="https://github.com/k4ditano/pleamar">Pleamar</a> scenes.</b>
 </p>
 
-Tohru (透, "clear, passing through") is a bar, its popups and the rest of a desktop shell, built from `.plm` scene files, Luau logic and WGSL shaders and run by a patched build of Pleamar 0.8.13. An optional Hyprland plugin adds window effects.
+Tohru (透, "clear, passing through") is a bar, its popups and the rest of a desktop shell, built from `.plm` scene files, Luau logic and WGSL shaders and run by a patched build of Pleamar 0.8.16. An optional Hyprland plugin adds window effects.
 
 ## What's in it
 

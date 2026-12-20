@@ -363,7 +363,7 @@ def preflight(runtime):
     if result.returncode:
         raise RuntimeError("Runtime lacks --tohru-capabilities")
     caps = json.loads(result.stdout)
-    if caps.get("schema") != 1 or caps.get("version") != "0.8.13" or caps.get("tohru_portability") != 1:
+    if caps.get("schema") != 1 or caps.get("version") != "0.8.16" or caps.get("tohru_portability") != 1:
         raise RuntimeError("Unsupported runtime capability marker")
     payload = runtime.parent / ".pleamar-wrapped"
     return {"runtime": str(runtime), "sha256": digest(runtime),
