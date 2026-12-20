@@ -18,20 +18,36 @@
   },
   "extraction_changes": {
     "bars/main.cpp": {
-      "sha256": "b651c5b2c70e1e1158bed1806014590cd22c302d90bb9df51b2e300c5d3667c6",
-      "reason": "Null-state guard in teardown after partial initialization."
+      "sha256": "374a546f6917b68af5b759a16598f1a0d98bc7ee343c5baa0b1a4911837361a7",
+      "reason": "Null-state guard in teardown after partial initialization. Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
     },
     "focus/main.cpp": {
-      "sha256": "b2d084da1362635b7184f52d3ff2656cd9f136e91b9904ecddbb5ce8b6556999",
-      "reason": "Accepted Q-E-1: retain active restoration state through both legs; restore geometry/opacity/config before releasing client sizing; remove only owned callbacks."
+      "sha256": "c37081af30caf0b1e2b069db41ecac7eafe7224dadcbf37f666bf8cc4508d758",
+      "reason": "Accepted Q-E-1: retain active restoration state through both legs; restore geometry/opacity/config before releasing client sizing; remove only owned callbacks. Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
     },
     "sheet.cpp": {
-      "sha256": "9ee677f0d1c331b3ac54a80d902cdb2d9ecc6725d4522402467ccdf20fcc0f9b",
-      "reason": "Accepted Q-E-2: preserve the optional prior PRIORITY_SET_PROP noFocus value and respect observable intervening false/unset writes during parent restoration."
+      "sha256": "a219fb87e625665a833c1b2a1435eefc8f6f3ab3aba236708bd45947c867e9dc",
+      "reason": "Accepted Q-E-2: preserve the optional prior PRIORITY_SET_PROP noFocus value and respect observable intervening false/unset writes during parent restoration. Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
     },
     "recede.cpp": {
-      "sha256": "694f060359027d111358b6b580d43ef384dffd74ef5e79106d6049ccb2214875",
-      "reason": "On a rotated monitor, a window with nothing to tilt or shade still goes through the shader: returning Hyprland's buffer unchanged drew it turned for a frame at each end of the recession."
+      "sha256": "909038a8f1dc497cf01d8ec4c513bea930402159a2c46e3818f35d2aee485e40",
+      "reason": "On a rotated monitor, a window with nothing to tilt or shade still goes through the shader: returning Hyprland's buffer unchanged drew it turned for a frame at each end of the recession. Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
+    },
+    "bars/BarPassElement.cpp": {
+      "sha256": "195655fa588e79f6064bcb50d34884c008a7ca287808e816c32a0c6e0bc45d04",
+      "reason": "Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
+    },
+    "bars/BarPassElement.hpp": {
+      "sha256": "18bc6d6585301f340185e3892557c4dba12147249a96c19ffe7b3f74d57e5daf",
+      "reason": "Hyprland 0.57 port: API-chase changes recorded in UPSTREAM.md."
+    },
+    "bars/barDeco.cpp": {
+      "sha256": "aef9a7a0f497375d2d8f6f64a00369b8672357c4958ab34f8afed1f0d5b4b0c3",
+      "reason": "Hyprland 0.57 port, plus hyprland-plugins 2e03a09 (reset the stencil write mask before clearing it) and f2747de (top-edge resize above the bar, no click swallowed under another window, release always disarms the bar)."
+    },
+    "bars/barDeco.hpp": {
+      "sha256": "eb7706aa82e5e484d59f1f0ea4bc5a718d42c42f7400b2f3f8e93438fbf3fdcf",
+      "reason": "Hyprland 0.57 port, plus hyprland-plugins 2e03a09 (reset the stencil write mask before clearing it) and f2747de (top-edge resize above the bar, no click swallowed under another window, release always disarms the bar)."
     }
   }
 }

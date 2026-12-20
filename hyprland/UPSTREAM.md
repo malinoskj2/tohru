@@ -77,6 +77,16 @@ resizes, pins and moves the focused window, and a bar drag starts only when the
 pointer's window accepts it, as 0.56's `changeMouseBindMode` did. Focus keeps
 its 0.56 timing instead of upstream's deferred focus.
 
+`bars/` also takes two later hyprbars fixes, which build against 0.57.2
+unchanged. 2e03a09 (#717) resets the stencil write mask before clearing the
+stencil, so a blur pass that left it at 0 no longer leaves the window cutout
+undrawn. f2747de (#722) starts a resize from the border band above a floating
+window's bar when `general:resize_on_border` is set, lets a press on a focused
+window's bar that sits under another window go to that window, and lets every
+release end the bar's press even after its window lost focus. The other feature
+commits, such as d2427d4's `set_title`, are not taken. `source-manifest.json`
+records the resulting hashes for every file the port and these fixes changed.
+
 `focus/` hooks `Layout::CWindowTarget::sendWindowSize`, which layout updates
 call directly. Focus reasons are a bitmask in 0.57, so click-down and click-up
 both count as mouse focus.
