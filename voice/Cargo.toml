@@ -2,7 +2,7 @@
 name = "tohru-voice-native"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.92"
 license = "MIT"
 publish = false
 
@@ -13,14 +13,13 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.151"
 clap = { version = "=4.5.60", features = ["derive"] }
 regex = "=1.12.3"
-ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
 sherpa-onnx = { version = "=2.0.3", default-features = false }
 misaki-rs = { version = "=0.11.0", default-features = false }
 rustfft = "=6.4.1"
 signal-hook = "=0.3.18"
 hound = "=3.5.1"
 rustix = { version = "=1.1.4", features = ["event", "fs", "process", "time"] }
-libloading = "=0.8.9"
 
 [lints.rust]
 unsafe_code = "deny"

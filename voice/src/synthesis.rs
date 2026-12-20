@@ -183,11 +183,7 @@ impl Kokoro {
             .collect();
         // Match Python Kokoro's thread and default spinning policy. The
         // VAD and turn sessions separately disable worker spinning.
-        let builder = || -> ort::Result<_> {
-            Session::builder()?
-                .with_intra_threads(4)?
-                .with_inter_threads(1)
-        };
+        let builder = || crate::acoustic::builder(4);
         let mut bytes = std::fs::read(&model)
             .with_context(|| format!("read Kokoro model {}", model.display()))?;
         let plain = bytes.len();
@@ -198,7 +194,9 @@ impl Kokoro {
                 crate::protocol::log(&format!(
                     "warn: Kokoro model has no duration output ({error}); mouth timing spreads phonemes instead"
                 ));
-                builder()?.commit_from_memory(&bytes[..plain])?
+                builder()?
+                    .commit_from_memory(&bytes[..plain])
+                    .with_context(|| format!("load {}", model.display()))?
             }
         };
         drop(bytes);

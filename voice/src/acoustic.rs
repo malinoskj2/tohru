@@ -1,5 +1,9 @@
 use anyhow::{Context, Result, ensure};
-use ort::{session::Session, value::Tensor};
+use ort::{
+    environment::Environment,
+    session::{Session, builder::SessionBuilder},
+    value::Tensor,
+};
 use rustfft::{Fft, FftPlanner, num_complex::Complex};
 use sherpa_onnx::{
     KeywordSpotter, KeywordSpotterConfig, OnlineModelConfig, OnlineRecognizer,
@@ -7,7 +11,7 @@ use sherpa_onnx::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 pub use crate::profile::LowPrecision;
@@ -41,29 +45,47 @@ pub trait WakeSpotter {
     fn feed(&mut self, audio: &[f32]) -> bool;
 }
 
+static ENVIRONMENT: OnceLock<Environment> = OnceLock::new();
+
 pub fn initialize() -> Result<()> {
-    let path = std::env::var("ORT_DYLIB_PATH")
-        .context("set ORT_DYLIB_PATH to the packaged native libonnxruntime.so")?;
-    // ort rc.10 panics on dlopen failures. Validate the native ABI first so an
-    // unavailable runtime is an ordinary configuration error at our boundary.
-    #[expect(
-        unsafe_code,
-        reason = "validate explicitly configured ONNX Runtime with dlopen"
-    )]
-    // SAFETY: loading the configured inference runtime is the requested FFI
-    // boundary; the owning Library remains alive until ort acquires its handle.
-    let library = unsafe { libloading::Library::new(&path) }
-        .context("load configured ONNX Runtime shared library")?;
-    ort::init_from(path).commit()?;
-    drop(library);
+    if ENVIRONMENT.get().is_some() {
+        return Ok(());
+    }
+    let path = PathBuf::from(
+        std::env::var_os("ORT_DYLIB_PATH")
+            .context("set ORT_DYLIB_PATH to the packaged native libonnxruntime.so")?,
+    );
+    // ort resolves a relative path against the executable's folder.
+    ensure!(
+        path.is_absolute(),
+        "ORT_DYLIB_PATH must be an absolute path, not {}",
+        path.display()
+    );
+    let environment = ort::init_from(&path)
+        .context("load configured ONNX Runtime shared library")?
+        .build()
+        .context("start ONNX Runtime")?;
+    let _ = ENVIRONMENT.set(environment);
     Ok(())
 }
 
+/// A session builder on the environment `initialize` started.
+pub fn builder(threads: usize) -> Result<SessionBuilder> {
+    let environment = ENVIRONMENT
+        .get()
+        .context("ONNX Runtime is not initialized")?;
+    let option = |e: ort::Error<SessionBuilder>| anyhow::anyhow!("{e}");
+    Session::builder(environment)?
+        .with_intra_threads(threads)
+        .map_err(option)?
+        .with_inter_threads(1)
+        .map_err(option)
+}
+
 pub fn session(path: &Path, threads: usize) -> Result<Session> {
-    Session::builder()?
-        .with_intra_threads(threads)?
-        .with_inter_threads(1)?
-        .with_config_entry("session.intra_op.allow_spinning", "0")?
+    builder(threads)?
+        .with_config_entry("session.intra_op.allow_spinning", "0")
+        .map_err(|e| anyhow::anyhow!("{e}"))?
         .commit_from_file(path)
         .with_context(|| format!("load {}", path.display()))
 }

@@ -22,7 +22,7 @@ true, the default. The Nix package pins sherpa's native libraries and supplies
 ONNX Runtime, eSpeak NG and the PulseAudio utilities. Building does not restart
 the bar or activate the package.
 
-Cargo builds need Rust 1.89 or later. For a manual build, set
+Cargo builds need Rust 1.92 or later. For a manual build, set
 `SHERPA_ONNX_LIB_DIR` to compatible static sherpa libraries, which avoids the
 upstream crate's automatic native-library download:
 
@@ -30,7 +30,7 @@ upstream crate's automatic native-library download:
 SHERPA_ONNX_LIB_DIR=/path/to/sherpa-onnx/lib cargo build --release --manifest-path voice/Cargo.toml
 ```
 
-At run time, set `ORT_DYLIB_PATH` to a compatible ONNX Runtime shared library
+At run time, set `ORT_DYLIB_PATH` to the absolute path of a compatible ONNX Runtime shared library
 (the tested version is 1.27.1) and put `parec`, `pacat`, `pactl` and `espeak-ng`
 on `PATH`. A library from a newer glibc environment cannot be loaded into an
 older manually compiled executable. Install the binary as `tohru-voice` on the

@@ -6,7 +6,7 @@ are recorded in `Cargo.lock`. The Nix native-library archive has a fixed hash in
 
 | Component | Version | License and source |
 | --- | --- | --- |
-| Rust ONNX Runtime wrapper | ort and ort-sys 2.0.0-rc.10 | MIT or Apache-2.0, https://github.com/pykeio/ort |
+| Rust ONNX Runtime wrapper | ort and ort-sys 2.0.0-rc.15 | MIT or Apache-2.0, https://github.com/pykeio/ort |
 | Native ONNX Runtime | Nix-pinned package | MIT, https://github.com/microsoft/onnxruntime |
 | Streaming recognition C API | sherpa-onnx 2.0.3 | Apache-2.0, https://github.com/k2-fsa/sherpa-onnx |
 | English frontend | misaki-rs 0.11.0 | MIT, https://github.com/MicheleYin/misaki-rs |
