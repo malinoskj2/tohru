@@ -11,7 +11,7 @@
       "readlink"
     ],
     "python": ">=3.11 (hashlib.file_digest, Linux fcntl and /proc)",
-    "orca": "1.4.268 with the reviewed Tohru integration patch stack",
+    "orca": "1.4.316 with the reviewed Tohru integration patch stack",
     "node_and_pnpm": "Use the selected Orca derivation nativeBuildInputs, not global package installation",
     "dependencies": "Existing pinned offline pnpmDeps archive; writable private v11 SQLite index; built workspace packages",
     "preparation_tools": [

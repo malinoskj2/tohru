@@ -1,19 +1,19 @@
 {
-  "orcaVersion": "1.4.268",
-  "upstreamPackageSha256": "06e90b38b6b7155b36a40e9b7ebd9e6c0b41e030e7e69106732824ea3a3f7420",
-  "routingPatchSha256": "1515daf979c18380b1d374b7a0149885d8c05e06c45f88869133ca504c3e36bd",
+  "orcaVersion": "1.4.316",
+  "upstreamPackageSha256": "67406c7635690ad6fecb90357919d6d589c1fa04e44fca6b4f21bbc931709e87",
+  "routingPatchSha256": "02679680eae6cb96d409aa9a2e7ffc2f934b1dc8374c6acef6fae0a37b5b0cc4",
   "baseFiles": {
-    "src/cli/bots/bot-handler-groups.ts": "3facff97aa1763b1a1f8958b4f564a9f3aec4a2c76b19e466b96a81547459686",
-    "src/cli/bots/bot.ts": "16bf113f0bb30621390ee4a03f8ba768d7d0e2b83fdbf758259117f6db829c4e",
-    "src/cli/specs/bot.ts": "3746bc6b46833e4e18ed9059764daa8bb05e85eecef86e7420f4f00c83fcd3d8",
-    "src/main/bots/bot-chat-session.test.ts": "8a0683eb4048593584600ca633ba88be6eab051dfea0c6aa23398dc3357cb151",
-    "src/main/bots/bot-preamble.ts": "5f4a923e714a609842d575b604bfca0542e940f1f1e2d0239274cbb31f2f9a12",
+    "src/cli/bots/bot-handler-groups.ts": "4c887f9a044c12bfb7c80f83a24d1c88daca1c2c47217f1b49e9174272c335f5",
+    "src/cli/bots/bot.ts": "29766c2b0d84b9ce11f0623b9856c04bc3d168953b1e7c617efb7bad08e2e0d4",
+    "src/cli/specs/bot.ts": "297b7b68f869c98e46eac7e37e46ba2a3bea0757964555e9405024e3214bb901",
+    "src/main/bots/bot-chat-session.test.ts": "c80999725fe09942d9ab78e750adb5622ae1b722388c784b8db392f452d0e400",
+    "src/main/bots/bot-preamble.ts": "da47dcd83442d76fb32e2783c22b7f97aea422e0c95eceac815a942e526bdd82",
     "src/main/bots/desktop-voice-continuations.ts": "56cbd4025b0b932546ee87857645f652df9088a35f33fbae8ec25af6de5f683f",
-    "src/main/runtime/rpc/methods/bots.ts": "b1461d23635bdc8f998ff90e75bc1aca3a063a751e23d51b438ea8da10d37a61",
-    "src/main/runtime/rpc/orchestration/callers/orchestration-session-caller.ts": "04023237e0bd0e0b28d57dadc1df8947e42b10280c9dc006c033ff3d1cad3aeb",
-    "src/shared/rpc-contract/rpc-params-catalog.generated.ts": "e898409cdfcd5f22b37e30467e84dfba9894fd0f96ec6438edec348837b6b8bd",
-    "config/scripts/test-runtime/sqlite-admission/vitest-node-runtime-files.mjs": "05389c9bc423efd439955e54712762f83c548930b350a71482b1c4e3cc9d0808",
-    "src/cli/orchestration/identity/orchestration-compatibility-envelope.ts": "3fcdf773a6ade0c211d8b36e067718aed1724a61ef06291519b26910c64010c2",
-    "src/cli/orchestration/identity/orchestration-compatibility-envelope.test.ts": "41451e18af3f55c6928f6fb285595e7f6b8b26d035113606d07f865c75e2bbfe"
+    "src/main/runtime/rpc/methods/bots.ts": "56e3cb4928a58dc2e5654fcab9cd16eab59b76199566d34732f06309dd46b19f",
+    "src/main/runtime/rpc/orchestration/callers/orchestration-session-caller.ts": "f813c24371e3c18d31a880fc61a32de4275779070f377b23f2bc5b09b3399f22",
+    "src/shared/rpc-contract/rpc-params-catalog.generated.ts": "c330ad91bae580c34adf15ec02dbe8864b61064de6e3f68aa80a2d224b2813ea",
+    "config/scripts/test-runtime/sqlite-admission/vitest-node-runtime-files.mjs": "ed7fecb81ee15cdd934df37c0deec132355a3780adb8b623e4026b86aa212c7d",
+    "src/cli/orchestration/identity/orchestration-compatibility-envelope.ts": "8b1ada949d1dc4c756cde395b910acaf5e6033a490d282254266c9ce501d043f",
+    "src/cli/orchestration/identity/orchestration-compatibility-envelope.test.ts": "01b5dcaab288562576a80a8d72a6bd7f6bc2d9ccfea3cb700f6e9e6cda155a28"
   }
 }

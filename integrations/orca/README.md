@@ -25,14 +25,15 @@ Apply the handoff patch with
 When preparing a pinned derivation without this patch, pass `--handoff-overlay`
 to `tools/verify/prepare-native.py` to apply it from this checkout.
 The shared verify runner and `verify-owner-admission.py` run sixteen test files
-plus the node and CLI typechecks. The handoff patch supports the pinned Orca
-1.4.268 and 1.4.281 source stacks recorded in its provenance.
+plus the node and CLI typechecks. The patches are copies of the live
+set in the Nix `orca-ade` package and support its pinned Orca 1.4.316 source
+stack, recorded in each provenance file.
 The native fixtures cover the journal, caller gates, owner request correlation,
 and automatic steering; they do not prove live Home or audible playback.
 See [quick voice](../../docs/configuration.md#quick-voice)
 for activation, metrics and the Claude requirement.
 
-This artifact adds the explicit producer and desktop registration handshake to Orca 1.4.268. It depends on the existing desktop routing patch identified in `provenance.json`. It does not install Orca or change a running service.
+This artifact adds the explicit producer and desktop registration handshake to Orca 1.4.316. It depends on the existing desktop routing patch identified in `provenance.json`. It does not install Orca or change a running service.
 
 ## Prepare source
 
@@ -40,7 +41,7 @@ From this Tohru worktree, supply the unpacked upstream source and the existing r
 
 ```sh
 python3 integrations/orca/prepare.py \
-  --upstream /path/to/orca-1.4.268-source \
+  --upstream /path/to/orca-1.4.316-source \
   --routing-patch /path/to/desktop-bot-chat.patch \
   --output .tmp/orca-progress/review
 ```

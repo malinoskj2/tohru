@@ -3,7 +3,7 @@
 ## Sub-features
 
 `native-authority` (N) is the first supported journey. Prerequisites: pinned
-Orca 1.4.268 or 1.4.281 with the reviewed integration patches, offline dependencies, generated
+Orca 1.4.316 with the reviewed integration patches, offline dependencies, generated
 Nix modules and built packages. `job-conversation` and `task-floor` are unverified
 H journeys. Shared job state survives cancellation of speech; accepted is not ready.
 
@@ -22,7 +22,7 @@ submitting work to the owner's actual Home. See integrations/orca/README.md for
 manual preparation. For an already available Nix source/dependency store:
 
 ```sh
-nix derivation show /nix/store/SELECTED-orca-ade-1.4.281 > .tmp/orca-derivation.json
+nix derivation show /nix/store/SELECTED-orca-ade-1.4.316 > .tmp/orca-derivation.json
 python3 tools/verify/prepare-native.py --derivation-json .tmp/orca-derivation.json --output .tmp/native --pnpm /nix/store/SELECTED-pnpm/bin/pnpm --zstd /nix/store/SELECTED-zstd/bin/zstd --handoff-overlay
 python3 tools/verify/verify.py doctor --scenario native-authority --target sandbox --orca-source .tmp/native/source --json
 python3 tools/verify/verify.py run native-authority --target sandbox --orca-source .tmp/native/source

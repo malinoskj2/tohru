@@ -29,8 +29,7 @@ def native_tests(source):
     worker_start = 'src/main/runtime/rpc/methods/orchestration/worker/start/'
     version = json.loads((source / 'package.json').read_text())['version']
     custody = {
-        '1.4.268': 'placement/worker-terminal-custody-at-creation.test.ts',
-        '1.4.281': 'readiness/worker-start-background-readiness.test.ts',
+        '1.4.316': 'readiness/worker-start-background-readiness.test.ts',
     }
     return [*TESTS, worker_start + custody[version]]
 

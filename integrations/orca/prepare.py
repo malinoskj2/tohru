@@ -27,7 +27,7 @@ def main():
         parser.error("--output must be a fresh directory under this worktree's .tmp")
     provenance = json.loads((HERE / "provenance.json").read_text())
     if digest(args.upstream / "package.json") != provenance["upstreamPackageSha256"]:
-        parser.error("Upstream package manifest differs from the pinned Orca 1.4.268 source")
+        parser.error("Upstream package manifest differs from the pinned Orca 1.4.316 source")
     if digest(args.routing_patch) != provenance["routingPatchSha256"]:
         parser.error("Routing patch differs from the reviewed dependency; review/rebase instead of forcing application")
     shutil.copytree(args.upstream, output, symlinks=True,
