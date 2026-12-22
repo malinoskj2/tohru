@@ -1,0 +1,149 @@
+diff --git a/src/render.rs b/src/render.rs
+index 2bd9bad..ede8b17 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -431,18 +431,44 @@ impl Rng {
+ 
+ #[derive(Default)]
+ struct Cycle {
++    /// The last `KEPT` frames, as a ring: a scene that never rests never closes its cycle, and keeping them
++    /// all made each round go through hours of them until it took longer than the screen's refresh.
+     dts: Vec<f32>,
++    frames: u64,
++    total_ms: f64,
++    max_ms: f32,
+     max_blocked: f32,
+     frames_blocked: u32,
+     /// What goes into READING the scene —evaluating its expressions and noting down what
+     /// has to be painted—, against what goes into drawing it. It is always measured:
+     /// it is two clocks per frame, and it is the only way for whoever writes a
+     /// scene to find out they have made it too expensive.
+-    compose_ms: f32,
++    compose_ms: f64,
+     slow_reported: bool,
+ }
+ 
+ impl Cycle {
++    const KEPT: usize = 4096;
++
++    fn push(&mut self, ms: f32) {
++        if self.dts.len() < Self::KEPT {
++            self.dts.push(ms);
++        } else {
++            self.dts[(self.frames % Self::KEPT as u64) as usize] = ms;
++        }
++        self.frames += 1;
++        self.total_ms += ms as f64;
++        self.max_ms = self.max_ms.max(ms);
++    }
++
++    fn mean(&self) -> f32 {
++        (self.total_ms / self.frames.max(1) as f64) as f32
++    }
++
++    fn reading(&self) -> f32 {
++        (self.compose_ms / self.frames.max(1) as f64) as f32
++    }
++
+     /// A scene that does not deliver the frames the screen asks for does not show in the
+     /// log —they are isolated slow frames, one after another— and from outside it looks
+     /// like the runtime has become slow. It is said ONCE, with the breakdown, as
+@@ -451,12 +477,12 @@ impl Cycle {
+         if self.slow_reported || self.dts.len() < 240 {
+             return;
+         }
+-        let mean = self.dts.iter().sum::<f32>() / self.dts.len() as f32;
++        let mean = self.mean();
+         if mean <= period_ms * 1.35 {
+             return;
+         }
+         self.slow_reported = true;
+-        let reading = self.compose_ms / self.dts.len() as f32;
++        let reading = self.reading();
+         eprintln!(
+             "render · this scene does not keep up: {mean:.1} ms a frame against the {period_ms:.1} the screen gives, and {reading:.1} of those go in reading the scene, not in drawing it. Something in it is too dear to work out sixty times a second"
+         );
+@@ -464,17 +490,15 @@ impl Cycle {
+ 
+     fn close(&mut self) {
+         if self.dts.len() < 8 {
+-            self.dts.clear();
++            *self = Cycle { max_blocked: self.max_blocked, frames_blocked: self.frames_blocked, compose_ms: self.compose_ms, slow_reported: self.slow_reported, ..Cycle::default() };
+             return;
+         }
+         let mut o = self.dts.clone();
+         o.sort_by(|a, b| a.total_cmp(b));
+-        let reading = self.compose_ms / o.len() as f32;
+-        let mean = o.iter().sum::<f32>() / o.len() as f32;
+         let p99 = o[((o.len() as f32 * 0.99) as usize).min(o.len() - 1)];
+         println!(
+             "cycle  · {:>4} frames · mean {:>5.2} ms · p99 {:>6.2} ms · max {:>6.2} ms · reading the scene {:.2} ms · with the logic blocked: {} frames, max {:.2} ms",
+-            o.len(), mean, p99, o[o.len() - 1], reading, self.frames_blocked, self.max_blocked
++            self.frames, self.mean(), p99, self.max_ms, self.reading(), self.frames_blocked, self.max_blocked
+         );
+         let reported = self.slow_reported;
+         *self = Cycle::default();
+@@ -482,6 +506,45 @@ impl Cycle {
+     }
+ }
+ 
++#[cfg(test)]
++mod tohru_cycle_tests {
++    use super::Cycle;
++
++    #[test]
++    fn a_scene_that_never_rests_keeps_a_bounded_cycle() {
++        let mut c = Cycle::default();
++        c.push(90.0);
++        for _ in 0..Cycle::KEPT * 3 {
++            c.push(2.0);
++            c.watch(2.0);
++        }
++        assert_eq!(c.dts.len(), Cycle::KEPT);
++        assert_eq!(c.frames, Cycle::KEPT as u64 * 3 + 1);
++        assert!(c.dts.iter().all(|ms| *ms == 2.0));
++        // The whole cycle still counts for the mean and the worst frame.
++        assert!((c.mean() - (90.0 + 2.0 * (c.frames - 1) as f32) / c.frames as f32).abs() < 1e-4);
++        assert_eq!(c.max_ms, 90.0);
++        assert!(!c.slow_reported);
++        c.close();
++        assert_eq!((c.dts.len(), c.frames, c.total_ms), (0, 0, 0.0));
++    }
++
++    #[test]
++    fn a_scene_that_falls_behind_is_still_reported() {
++        let mut c = Cycle::default();
++        for _ in 0..239 {
++            c.push(5.0);
++            c.watch(2.0);
++        }
++        assert!(!c.slow_reported);
++        c.push(5.0);
++        c.watch(2.0);
++        assert!(c.slow_reported);
++        c.close();
++        assert!(c.slow_reported);
++    }
++}
++
+ /// The zones a walk may offer: alive, with a box, and not hidden under another zone drawn over
+ /// them — the settings page behind an open list, another drop-down's head. A letter for something
+ /// nobody sees is a letter for nothing; on a list those zones' pills fell between the rows' and
+@@ -6258,7 +6321,7 @@ pub fn run(
+         if let Some(t) = draw.wake_at {
+             appointments.push(start + Duration::from_secs_f32(t.max(t_total + 0.001)));
+         }
+-        cycle.compose_ms += crate::clock::since(reading).as_secs_f32() * 1000.0;
++        cycle.compose_ms += crate::clock::since(reading).as_secs_f64() * 1000.0;
+         // The monitors, from a text (`screens: on_screen`, its value `"DP-1"`
+         // or `"DP-1, HDMI-A-1"`): the surface goes there and the scene stays as
+         // it is. Before waiting for a card: a scene that starts on no monitor
+@@ -7686,7 +7749,7 @@ pub fn run(
+         sec_paced = 0.0;
+         history.copy_within(1.., 0);
+         history[119] = if blocked { -ms } else { ms };
+-        cycle.dts.push(ms);
++        cycle.push(ms);
+         if !op.no_vsync && !op.naive && !blocked {
+             // The LEARNT period is no good here: a scene that is always
+             // late teaches it that the screen gives 28 ms and then it is never
