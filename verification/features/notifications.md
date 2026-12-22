@@ -25,8 +25,8 @@ suite's loader setup. Read `tests/session/native.sh`/`native.py` and its argumen
 
 - **Existing harness.** Start `tests/session/native.sh --runtime "$verify_runtime"`
   with `--notifications --pulseaudio "$(command -v pulseaudio)" --gdbus
-  "$(command -v gdbus)" --pactl "$(command -v pactl)"` under an exclusive GPU
-  lease. Its private sender must be an actual D-Bus client; do not claim host
+  "$(command -v gdbus)" --pactl "$(command -v pactl)"` on an otherwise idle
+  GPU. Its private sender must be an actual D-Bus client; do not claim host
   notification integration from fixture state alone.
 - **Proof.** Retain sender call, daemon response ID, visible toast/center, unread
   transition and DND state. Each CLI alias and bell input entry requires its own

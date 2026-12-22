@@ -77,7 +77,7 @@ With a standalone Home Manager flake, pass `inputs` through `extraSpecialArgs`, 
 | `programs.tohru.assistant.voice.kwsModel` | `null` | Sets the managed `assistant.kws_model` |
 | `programs.tohru.assistant.tts.model` | `null` | Sets the managed `assistant.tts_model` |
 | `programs.tohru.assistant.tts.loadOnConversation` | `null` | Sets the managed `assistant.tts_load_on_conversation` |
-| `programs.tohru.assistant.voiceProfiles.vramThresholdPercent`, `.hiddenUnloadSeconds`, `.queueTimeoutSeconds`, `.modelRoot` | `null` | Set the managed `assistant.voice_profiles.*`. See [Voice profiles](configuration.md#voice-profiles) |
+| `programs.tohru.assistant.voiceProfiles.vramThresholdPercent`, `.hiddenUnloadSeconds`, `.modelRoot` | `null` | Set the managed `assistant.voice_profiles.*`. See [Voice profiles](configuration.md#voice-profiles) |
 | `programs.tohru.assistant.voiceProfiles.low.precision` | `null` | Sets the managed `assistant.voice_profiles.low.precision` |
 | `programs.tohru.assistant.voiceProfiles.high.enable`, `.precision`, `.python`, `.ttsModel`, `.ttsSpeaker`, `.asrModel`, `.vramMib` | `null` | Set the managed `assistant.voice_profiles.high.*` (`enable` writes `enabled`) |
 | `programs.tohru.assistant.provider` | `null` | Sets the managed `assistant.provider` |
@@ -195,8 +195,7 @@ greetd joins a session's `cmd` with spaces and runs it through `/bin/sh -c`, so 
 `checks.x86_64-linux.greeter-hyprland` and `checks.x86_64-linux.greeter-sway` (`nix/tests/greeter.nix`) boot a VM with real greetd and PAM, type a test user's password into the greeter and check that the chosen session starts with the right argv, stays running without a respawn loop, and that the greeter compositor exits. They render in software and set `PLEAMAR_SWAPCHAIN=1`, because Hyprland's llvmpipe renderer can't import Pleamar's own dmabuf frames and disconnects the greeter:
 
 ```sh
-resource-run --cpu 4 --ram 6GiB --project tohru --name "tohru greeter VM test" --category other \
-  --memory-policy strict -- nix build -L --no-link .#checks.x86_64-linux.greeter-hyprland
+nix build -L --no-link .#checks.x86_64-linux.greeter-hyprland
 ```
 
 ## Hyprland plugin

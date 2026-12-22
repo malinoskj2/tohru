@@ -32,7 +32,7 @@
     "feature": "verification/features/voice-capture-playback.md",
     "implemented": false,
     "status": "unverified: executable runner not implemented",
-    "prerequisites": "MODEL_ROOT catalog/readiness/README, compatible pinned base/adapter and runtime, scheduler reservation through teardown, authored corpus, private Pulse endpoints; host capture separately gated"
+    "prerequisites": "MODEL_ROOT catalog/readiness/README, compatible pinned base/adapter and runtime, authored corpus, private Pulse endpoints; host capture separately gated"
   },
   "desktop-controls": {
     "tier": "N",

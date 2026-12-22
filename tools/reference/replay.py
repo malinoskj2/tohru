@@ -9,7 +9,6 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--gpu-slot', required=True)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -32,8 +31,7 @@ def main():
             result = subprocess.run(argv, capture_output=True, text=True, timeout=2)
             row = {'at_ms': at, 'workspace': workspace,
                    'dispatch_ms': before * 1000, 'completed_ms': (time.monotonic() - start) * 1000,
-                   'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr,
-                   'gpu_slot': args.gpu_slot}
+                   'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}
             log.write(json.dumps(row) + '\n')
             log.flush()
             if result.returncode:

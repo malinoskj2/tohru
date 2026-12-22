@@ -84,7 +84,7 @@ class ToolingChecks(unittest.TestCase):
     def test_invalid_durations_rejected_before_launch(self):
         result = subprocess.run([sys.executable, str(HERE / 'benchmark.py'),
             '--spec', '/does/not/exist', '--output', '/outside/worktree',
-            '--gpu-slot', 'NON_GPU_VALIDATION', '--warmup', 'nan'], capture_output=True, text=True)
+            '--warmup', 'nan'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         self.assertIn('acceptance sampling requires', result.stderr)
 

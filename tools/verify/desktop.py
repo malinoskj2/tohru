@@ -440,8 +440,6 @@ def main():
         metadata = dict(head=head, dirty=source, feature=args.feature, started=run.started,
                         runtime=preflight(args.runtime))
         (run.evidence / "launch.json").write_text(json.dumps(metadata, indent=2) + "\n")
-        if not os.environ.get("GPU_LEASE_ID"):
-            raise RuntimeError("Native drive requires gpu-run reservation through cleanup")
         run.launch()
         run.doctor()
         getattr(run, args.feature)()

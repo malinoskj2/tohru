@@ -1,7 +1,7 @@
 # Private native service UI workload
 
 Prepared only; requires coordinator source assessment, cleared runner cleanup/
-isolation recheck, explicit GPU/private-display allocation and S shared runtime
+isolation recheck, a private display and S shared runtime
 with real info binding. No browser/audio/live role/radio/network/admin operation.
 
     python3 tests/bar/native.py --services-only --runtime ABS_RUNTIME

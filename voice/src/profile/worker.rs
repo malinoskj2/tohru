@@ -1,6 +1,6 @@
 use super::{
     catalog::Models,
-    config::{HighProfile, ProfileConfig},
+    config::HighProfile,
     spawn,
     wire::{self, WireError},
 };
@@ -25,10 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RESERVATION_NAME: &str = "Tohru voice (high VRAM)";
 const SPEAK_TIMEOUT: Duration = Duration::from_secs(30);
 const FRAME_TIMEOUT: Duration = Duration::from_secs(10);
-/// Beyond the scheduler queue: loading the checkpoints and warming CUDA graphs.
+/// Loading the checkpoints and warming CUDA graphs.
 const LOAD_ALLOWANCE: Duration = Duration::from_secs(300);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(50);
@@ -306,18 +305,18 @@ impl Drop for SocketDir {
     }
 }
 
-/// `gpu-run` and the worker under it: the reservation lives exactly as long as this child.
-struct Reservation {
+/// The worker process: its GPU memory is held exactly as long as this child lives.
+struct Process {
     child: Child,
 }
 
-impl Reservation {
+impl Process {
     fn exited(&mut self) -> Option<std::process::ExitStatus> {
         self.child.try_wait().ok().flatten()
     }
 }
 
-impl Drop for Reservation {
+impl Drop for Process {
     fn drop(&mut self) {
         if self.exited().is_some() {
             return;
@@ -336,20 +335,18 @@ impl Drop for Reservation {
     }
 }
 
-/// A requested reservation whose worker has not reported ready yet.
+/// A started worker that has not reported ready yet.
 pub(super) struct Pending {
-    reservation: Reservation,
+    process: Process,
     listener: UnixListener,
     dir: SocketDir,
-    budget_mib: u64,
-    queue_timeout: Duration,
     engine: String,
 }
 
-/// A worker that reported ready; dropping it closes the connection and releases the reservation.
+/// A worker that reported ready; dropping it closes the connection and ends the process.
 pub(super) struct Running {
     pub client: Arc<Client>,
-    _reservation: Reservation,
+    _process: Process,
     _dir: SocketDir,
 }
 
@@ -360,13 +357,9 @@ impl Drop for Running {
 }
 
 pub(super) struct Plan<'a> {
-    pub config: &'a ProfileConfig,
     pub high: &'a HighProfile,
     pub models: &'a Models,
-    pub budget_mib: u64,
     pub script: &'a Path,
-    /// `gpu-run`, or a stand-in in tests.
-    pub launcher: &'a Path,
 }
 
 fn spec(plan: &Plan<'_>) -> Value {
@@ -378,20 +371,15 @@ fn spec(plan: &Plan<'_>) -> Value {
 }
 
 fn command(plan: &Plan<'_>, socket: &Path) -> Command {
-    let mut command = Command::new(plan.launcher);
+    let mut command = Command::new(&plan.high.python);
     command
-        .arg("--vram")
-        .arg(format!("{}MiB", plan.budget_mib))
-        .args(["--name", RESERVATION_NAME, "--timeout"])
-        .arg(plan.config.queue_timeout.as_secs().to_string())
-        .arg("--")
-        .arg(&plan.high.python)
         .arg(plan.script)
         .arg("--socket")
         .arg(socket)
         .arg("--spec")
         .arg(spec(plan).to_string())
-        .env_remove("GPU_LEASE_ID")
+        // CUDA numbers GPUs fastest first by default; nvidia-smi's GPU 0 must be the worker's.
+        .env("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
         .env("HF_HUB_OFFLINE", "1")
         .env("TRANSFORMERS_OFFLINE", "1")
         .stdin(Stdio::null())
@@ -400,7 +388,7 @@ fn command(plan: &Plan<'_>, socket: &Path) -> Command {
     command
 }
 
-fn watch_stderr(child: &mut Child, budget_mib: u64) {
+fn watch_stderr(child: &mut Child) {
     let Some(stderr) = child.stderr.take() else {
         return;
     };
@@ -408,16 +396,7 @@ fn watch_stderr(child: &mut Child, budget_mib: u64) {
         for line in BufReader::new(stderr).lines() {
             let Ok(line) = line else { return };
             let line = line.trim();
-            if let Some(reason) = line.strip_prefix("gpu-run: waiting:") {
-                log(&format!(
-                    "voice profile high: reservation queued ({})",
-                    reason.trim()
-                ));
-            } else if line.starts_with("gpu-run: granted") {
-                log(&format!(
-                    "voice profile high: reservation granted for {budget_mib} MiB; loading models"
-                ));
-            } else if !line.is_empty() {
+            if !line.is_empty() {
                 log(&format!(
                     "voice profile high: {}",
                     line.chars().take(300).collect::<String>()
@@ -427,7 +406,7 @@ fn watch_stderr(child: &mut Child, budget_mib: u64) {
     });
 }
 
-/// Requests the reservation. Call from a thread that outlives the worker: the child is told to
+/// Starts the worker. Call from a thread that outlives the worker: the child is told to
 /// exit when the thread that started it goes away.
 pub(super) fn start(plan: &Plan<'_>) -> std::io::Result<Pending> {
     let dir = SocketDir::create()?;
@@ -436,13 +415,11 @@ pub(super) fn start(plan: &Plan<'_>) -> std::io::Result<Pending> {
     let mut command = command(plan, &dir.socket());
     spawn::die_with_parent(&mut command);
     let mut child = command.spawn()?;
-    watch_stderr(&mut child, plan.budget_mib);
+    watch_stderr(&mut child);
     Ok(Pending {
-        reservation: Reservation { child },
+        process: Process { child },
         listener,
         dir,
-        budget_mib: plan.budget_mib,
-        queue_timeout: plan.config.queue_timeout,
         engine: format!(
             "qwen3-tts {} ({})",
             plan.high.tts_model.as_str(),
@@ -452,17 +429,9 @@ pub(super) fn start(plan: &Plan<'_>) -> std::io::Result<Pending> {
 }
 
 impl Pending {
-    pub(super) fn budget_mib(&self) -> u64 {
-        self.budget_mib
-    }
-
-    /// Waits through the scheduler queue and the model load for the worker's hello.
-    pub(super) fn wait(
-        mut self,
-        cancelled: &AtomicBool,
-        connected: &AtomicBool,
-    ) -> Result<Running, String> {
-        let deadline = Instant::now() + self.queue_timeout + LOAD_ALLOWANCE;
+    /// Waits through the model load for the worker's hello.
+    pub(super) fn wait(mut self, cancelled: &AtomicBool) -> Result<Running, String> {
+        let deadline = Instant::now() + LOAD_ALLOWANCE;
         let stream = loop {
             if cancelled.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
@@ -473,9 +442,9 @@ impl Pending {
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(error) => return Err(format!("accept the worker connection: {error}")),
             }
-            if let Some(status) = self.reservation.exited() {
+            if let Some(status) = self.process.exited() {
                 return Err(format!(
-                    "gpu-run or the worker exited with {status} (no reservation, or the load failed)"
+                    "the high-VRAM voice worker exited with {status} before connecting"
                 ));
             }
             if Instant::now() >= deadline {
@@ -483,8 +452,6 @@ impl Pending {
             }
             thread::sleep(POLL);
         };
-        connected.store(true, Ordering::Release);
-        let deadline = deadline.min(Instant::now() + LOAD_ALLOWANCE);
         let hello = (|| -> Result<Value, WireError> {
             stream.set_nonblocking(false)?;
             let mut reader = &stream;
@@ -508,7 +475,7 @@ impl Pending {
                 let client = Client::new(stream, asr, self.engine).map_err(|e| e.to_string())?;
                 Ok(Running {
                     client: Arc::new(client),
-                    _reservation: self.reservation,
+                    _process: self.process,
                     _dir: self.dir,
                 })
             }
@@ -531,10 +498,7 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{
-        catalog::{Model, tests::high},
-        config::ProfileConfig,
-    };
+    use crate::profile::catalog::{Model, tests::high};
     use std::os::unix::fs::PermissionsExt;
 
     const FAKE_TORCH: &str = "class _Cuda:\n    @staticmethod\n    def is_available():\n        import os\n        return os.environ.get('FAKE_CUDA') != 'none'\n    @staticmethod\n    def empty_cache():\n        pass\ncuda = _Cuda()\nbfloat16 = float16 = float32 = object()\n";
@@ -556,10 +520,10 @@ mod tests {
     }
 
     impl Stage {
-        /// A fake `gpu-run` that writes its arguments, then either grants and runs the real worker
-        /// against stub model libraries, or times out in the queue.
-        fn new(name: &str, queue_timeout: bool, cuda: bool) -> Option<Self> {
-            let python = python()?;
+        /// A stand-in interpreter that writes its arguments, then either runs the real worker
+        /// against stub model libraries, or exits before connecting.
+        fn new(name: &str, exits: bool, cuda: bool) -> Option<Self> {
+            let real = python()?;
             let dir = crate::profile::catalog::tests::scratch(name);
             let fakes = dir.join("fakes");
             std::fs::create_dir(&fakes).unwrap();
@@ -571,25 +535,26 @@ mod tests {
             ] {
                 std::fs::write(fakes.join(file), text).unwrap();
             }
-            let run = if queue_timeout {
-                "echo 'gpu-run: waiting: behind Video render in the queue' >&2\nsleep 0.2\necho 'gpu-run: error: Timed out waiting for a GPU reservation' >&2\nexit 1".to_owned()
+            let run = if exits {
+                "sleep 0.2\nexit 1".to_owned()
             } else {
                 format!(
-                    "echo 'gpu-run: granted shared reservation for Tohru voice (high VRAM)' >&2\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexport PYTHONPATH='{}' FAKE_CUDA='{}'\nexec \"$@\"",
+                    "export PYTHONPATH='{}' FAKE_CUDA='{}'\nexec '{}' \"$@\"",
                     fakes.display(),
-                    if cuda { "yes" } else { "none" }
+                    if cuda { "yes" } else { "none" },
+                    real.display()
                 )
             };
-            let launcher = dir.join("gpu-run");
+            let python = dir.join("python3");
             std::fs::write(
-                &launcher,
+                &python,
                 format!(
                     "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{run}\n",
                     dir.join("args").display()
                 ),
             )
             .unwrap();
-            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
             Some(Self { dir, python })
         }
 
@@ -607,16 +572,12 @@ mod tests {
                 tts: model("/m/voice-tts"),
                 asr: asr.then(|| model("/m/whisper")),
             };
-            let config = ProfileConfig::default();
             let script =
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../bin/tohru-voice-qwen3-worker");
             start(&Plan {
-                config: &config,
                 high: &high,
                 models: &models,
-                budget_mib: 7168,
                 script: &script,
-                launcher: &self.dir.join("gpu-run"),
             })
         }
 
@@ -636,30 +597,18 @@ mod tests {
     }
 
     #[test]
-    fn the_reservation_is_requested_held_while_loaded_and_released_on_drop() {
-        let Some(stage) = Stage::new("grant", false, true) else {
+    fn the_worker_answers_while_loaded_and_is_gone_on_drop() {
+        let Some(stage) = Stage::new("load", false, true) else {
             return eprintln!("python3 is not on PATH; skipped");
         };
         let running = stage
             .start(true)
             .unwrap()
-            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
+            .wait(&AtomicBool::new(false))
             .unwrap();
         let args = stage.args();
-        assert_eq!(
-            args[..7],
-            [
-                "--vram",
-                "7168MiB",
-                "--name",
-                RESERVATION_NAME,
-                "--timeout",
-                "60",
-                "--"
-            ]
-        );
-        assert_eq!(Path::new(&args[7]), stage.python);
-        assert_eq!(args[9..11], ["--socket".to_owned(), args[10].clone()]);
+        assert!(args[0].ends_with("tohru-voice-qwen3-worker"));
+        assert_eq!((args[1].as_str(), args[3].as_str()), ("--socket", "--spec"));
         let spec: Value = serde_json::from_str(args.last().unwrap()).unwrap();
         assert_eq!(
             spec["models"],
@@ -718,7 +667,7 @@ mod tests {
             "the stream stays in step after a cancel"
         );
 
-        let pid = rustix::process::Pid::from_child(&running._reservation.child);
+        let pid = rustix::process::Pid::from_child(&running._process.child);
         let socket = running._dir.socket();
         drop(running);
         assert!(
@@ -733,8 +682,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "loads TOHRU_VOICE_GPU_PYTHON's Qwen3-TTS from $MODEL_ROOT under a real gpu-run reservation"]
-    fn the_real_worker_speaks_through_a_real_reservation() {
+    #[ignore = "loads TOHRU_VOICE_GPU_PYTHON's Qwen3-TTS from $MODEL_ROOT on the GPU"]
+    fn the_real_worker_speaks() {
         let python = std::env::var("TOHRU_VOICE_GPU_PYTHON").expect("TOHRU_VOICE_GPU_PYTHON");
         let model =
             std::env::var("TOHRU_VOICE_GPU_MODEL").unwrap_or_else(|_| "voice-tomoko".into());
@@ -743,20 +692,16 @@ mod tests {
         let high =
             high(serde_json::json!({"python":python,"tts_model":model,"tts_speaker":speaker}));
         let models = crate::profile::catalog::resolve(&high, None).unwrap();
-        let config = ProfileConfig::default();
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bin/tohru-voice-qwen3-worker");
         let budget_mib = crate::profile::catalog::estimate_vram_mib(&models, high.precision);
         let started = Instant::now();
         let running = start(&Plan {
-            config: &config,
             high: &high,
             models: &models,
-            budget_mib,
             script: &script,
-            launcher: Path::new("gpu-run"),
         })
         .unwrap()
-        .wait(&AtomicBool::new(false), &AtomicBool::new(false))
+        .wait(&AtomicBool::new(false))
         .unwrap();
         eprintln!("budget {budget_mib} MiB, loaded in {:?}", started.elapsed());
 
@@ -799,20 +744,20 @@ mod tests {
                 .is_some()
         );
 
-        let pid = rustix::process::Pid::from_child(&running._reservation.child);
+        let pid = rustix::process::Pid::from_child(&running._process.child);
         drop(running);
         assert!(rustix::process::test_kill_process(pid).is_err());
     }
 
     #[test]
-    fn a_queue_timeout_or_load_error_is_reported_and_leaves_nothing_running() {
-        let Some(queued) = Stage::new("queued", true, true) else {
+    fn an_early_exit_or_load_error_is_reported_and_leaves_nothing_running() {
+        let Some(exits) = Stage::new("exits", true, true) else {
             return eprintln!("python3 is not on PATH; skipped");
         };
-        let error = queued
+        let error = exits
             .start(false)
             .unwrap()
-            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
+            .wait(&AtomicBool::new(false))
             .err()
             .unwrap();
         assert!(error.contains("exited with exit status: 1"), "{error}");
@@ -823,7 +768,7 @@ mod tests {
         let error = no_cuda
             .start(false)
             .unwrap()
-            .wait(&AtomicBool::new(false), &AtomicBool::new(false))
+            .wait(&AtomicBool::new(false))
             .err()
             .unwrap();
         assert!(error.contains("torch reports no CUDA device"), "{error}");
@@ -839,7 +784,7 @@ mod tests {
             stage
                 .start(false)
                 .unwrap()
-                .wait(&AtomicBool::new(true), &AtomicBool::new(false))
+                .wait(&AtomicBool::new(true))
                 .err()
                 .as_deref(),
             Some("cancelled")

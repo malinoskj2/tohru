@@ -195,10 +195,10 @@ speakers and audio devices. For real models, follow
 [native-voice.md](native-voice.md#verify-without-microphone-access): `--evaluate`
 runs single operations, `--replay` runs a WAV through the real VAD, ASR and turn
 state machine, and `tools/voice-native-contract.py` runs the packaged service
-with fake `parec`, `pacat` and `pactl` inside a `gpu-run` reservation. First
+with fake `parec`, `pacat` and `pactl`. First
 inspect the shared `$MODEL_ROOT/{catalog.json,readiness.json,README.md}`; do not
 download weights or create another model copy. The model command must remain
-foreground within its reservation through unload.
+foreground through unload.
 
 For live end-to-end checks, run the same fixed prompts (short answer, long answer,
 interruption, unfinished request resumed while thinking, tool action, follow-up)

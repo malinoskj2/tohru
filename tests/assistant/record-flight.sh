@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Private two-client native fixture. Run from the worktree under gpu-run.
+# Private two-client native fixture. Run from the worktree.
 set -euo pipefail
-: "${AGENT_SANDBOX_INSTANCE:?sandbox required}" "${GPU_LEASE_ID:-${RESOURCE_JOB_ID:?reservation required}}"
+: "${AGENT_SANDBOX_INSTANCE:?sandbox required}"
 : "${FLIGHT_RUNTIME:?set to the pinned pleamar executable}" "${FLIGHT_RECORDER:=wf-recorder}"
 root=$(git rev-parse --show-toplevel)
 cd "$root"

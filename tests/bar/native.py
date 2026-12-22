@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run only with coordinator's exclusive GPU slot; owns private Sway and D-Bus."""
+"""Run it while nothing else is using the GPU; owns private Sway and D-Bus."""
 import argparse
 import json
 import os

@@ -172,7 +172,7 @@ the two grids the glass and upside-down scenes need. Add existing voice textures
 89 MiB at 1.25, 228 MiB at 2), flight texture, surface buffers and conservatively
 four physical shader layers (31.6 MiB at 1080p; 126.6 MiB at 4K). Decoder
 temporaries, mips, fonts, drivers and caches are additional. These are estimates,
-not measured VRAM deltas; native captures reserve 2 GiB through the scheduler.
+not measured VRAM deltas; leave about 2 GiB of VRAM free for native captures.
 
 ## Evidence and limits
 
@@ -196,8 +196,8 @@ revision, recordings, gallery and remaining acceptance gates.
 ## Generated in-betweens
 
 `tools/dragon/afk-motion/` generates the in-betweens with the shared `h3-fl2va`
-first/last-frame video model from `$MODEL_ROOT`, inside one exclusive GPU
-reservation: `generate.py prepare`, then `generate.py run`. Each sequence
+first/last-frame video model from `$MODEL_ROOT`; it needs most of the
+GPU to itself: `generate.py prepare`, then `generate.py run`. Each sequence
 animates between two canonical keys on a uniform background (`sequences.json`
 holds the prompts and seeds). `matte.py` extracts the character, picks 16
 frames at equal steps of motion (loops at equal time) and puts the exact

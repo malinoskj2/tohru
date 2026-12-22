@@ -1,6 +1,6 @@
 # Private Settings, sound and bar workload
 
-Run only with the coordinator's exclusive GPU allocation. No production session,
+Run it while nothing else is using the GPU. No production session,
 authentication role, physical radio, browser or host audio endpoint is started.
 
 The runner owns a private bus, Sway display, Pulse null sink, IPC directory and

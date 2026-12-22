@@ -91,7 +91,7 @@ pub struct HighProfile {
     pub tts_model: Alias,
     pub tts_speaker: String,
     pub asr_model: Option<Alias>,
-    /// `None` estimates the budget from the catalog's file sizes.
+    /// `None` estimates the need from the catalog's file sizes.
     pub vram_mib: Option<u64>,
 }
 
@@ -100,7 +100,6 @@ pub struct ProfileConfig {
     pub model_root: Option<PathBuf>,
     pub threshold_percent: u64,
     pub unload_after: Duration,
-    pub queue_timeout: Duration,
     pub low_precision: LowPrecision,
     /// `None` when the high profile is disabled.
     pub high: Option<HighProfile>,
@@ -112,7 +111,6 @@ impl Default for ProfileConfig {
             model_root: None,
             threshold_percent: 50,
             unload_after: Duration::from_secs(5),
-            queue_timeout: Duration::from_secs(60),
             low_precision: LowPrecision::Int8,
             high: None,
         }
@@ -195,7 +193,6 @@ pub fn parse(raw: &Value) -> Result<ProfileConfig, ConfigError> {
     };
     let threshold_percent = integer(root, "vram_threshold_percent", 1, 100, 50)?;
     let unload_after = integer(root, "hidden_unload_seconds", 0, 86_400, 5)?;
-    let queue_timeout = integer(root, "queue_timeout_seconds", 1, 3600, 60)?;
     choice(low, "low.device", "cpu", &[("cpu", ())])?;
     let low_precision = choice(
         low,
@@ -254,7 +251,6 @@ pub fn parse(raw: &Value) -> Result<ProfileConfig, ConfigError> {
         model_root,
         threshold_percent,
         unload_after: Duration::from_secs(unload_after),
-        queue_timeout: Duration::from_secs(queue_timeout),
         low_precision,
         high: enabled.then_some(HighProfile {
             precision,
@@ -341,7 +337,7 @@ mod tests {
     fn explicit_values_are_carried() {
         let parsed = parse(&json!({
             "model_root":"/models","vram_threshold_percent":70,"hidden_unload_seconds":0,
-            "queue_timeout_seconds":5,"low":{"precision":"float32"},
+            "low":{"precision":"float32"},
             "high":{"enabled":true,"python":"/gpu/bin/python3","tts_model":"voice-tomoko",
                     "tts_speaker":"kuroki_tomoko","asr_model":"whisper-x","vram_mib":9000,"precision":"float16"}
         }))

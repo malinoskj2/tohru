@@ -23,10 +23,10 @@ close it without leaving a stale popup behind.
 
 ## Driving it with the desktop driver
 
-Preconditions: baseline private native instance and runtime/GPU lease from the [index](README.md#desktop-driver).
+Preconditions: baseline private native instance and runtime from the [index](README.md#desktop-driver).
 
 - **CLI journey.** Run `tools/verify/desktop.py run --feature calendar --runtime "$verify_runtime"`
-  inside the lease. It drives the actual `bin/tohru panel` commands; `cal_open`
+  It drives the actual `bin/tohru panel` commands; `cal_open`
   must become false → true → false → true → false, with nonempty `cal_title`.
 - **Visible proof.** Inspect `calendar-before.png`, `calendar-open.png`,
   `calendar-after.png` and matching JSON descriptions. Open must show the month

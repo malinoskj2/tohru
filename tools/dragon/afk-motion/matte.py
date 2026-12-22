@@ -175,8 +175,6 @@ def upscale(paths,target):
         for i,p in enumerate(paths):shutil.copy(p,src/f'{i:03}.png')
         tool=['realesrgan-ncnn-vulkan'] if shutil.which('realesrgan-ncnn-vulkan') else ['nix','shell','nixpkgs#realesrgan-ncnn-vulkan','-c','realesrgan-ncnn-vulkan']
         command=[*tool,'-i',str(src),'-o',str(dst),'-m',str(model),'-n','realesrgan-x4plus-anime','-f','png']
-        if not os.environ.get('GPU_LEASE_ID'):
-            command=['gpu-run','--vram','3GiB','--name','Tohru AFK closeup upscale','--',*command]
         subprocess.run(command,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         return [Image.open(dst/f'{i:03}.png').convert('RGB').resize((target,target),Image.Resampling.LANCZOS) for i in range(len(paths))]
 

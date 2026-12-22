@@ -1,6 +1,6 @@
 # Focused native review workload
 
-Requires coordinator GPU allocation. This is a targeted check after Q-B1/2/3 and
+Run it while nothing else is using the GPU. This is a targeted check after Q-B1/2/3 and
 same-root composition changes; it does not rerun broad bar/calendar acceptance.
 Private bus/bootstrap/IPC/Wayland selectors use the independently reviewed
 9f5c3ac runner helpers. Native payload CPU fixtures separately cover empty
@@ -55,6 +55,5 @@ python3 tests/bar/native.py --icons-only --runtime /absolute/path/to/pleamar
 This selects only short/long/explicit-empty presentation title cases with icons,
 uses the owned absolute source Mooncoil SVG for the native catalog, and checks
 white pixels in the measured native icon cell. It does not start the pointer or
-repeat no-icon captures, popup grabbing or reload/thread checks. Requires a new
-coordinator slot; none is held by preparing this workload. Pillow reads the native
+repeat no-icon captures, popup grabbing or reload/thread checks. Pillow reads the native
 PNG for the presence assertion; no reference/visual parity is inferred.

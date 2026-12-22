@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Private output-profile acceptance only; no host display or configuration.
 set -euo pipefail
-: "${AGENT_SANDBOX_INSTANCE:?sandbox required}" "${GPU_LEASE_ID:?GPU reservation required}"
+: "${AGENT_SANDBOX_INSTANCE:?sandbox required}"
 export WAYLAND_DISPLAY=hyprland-1
 instance=
 for lock in "$XDG_RUNTIME_DIR"/hypr/*/hyprland.lock; do

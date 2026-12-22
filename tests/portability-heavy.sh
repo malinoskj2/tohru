@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ -n ${RESOURCE_JOB_ID:-} ]] || { echo 'Run this through the shared resource-run CPU/RAM admission.' >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 export CARGO_BUILD_JOBS=4

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Forced private-display recordings through production AFK/actor modules.
 
-Run under gpu-run. Source events here are explicit harness injections, not
+Source events here are explicit harness injections, not
 evidence of real keyboard/pointer inactivity. No microphone or models run.
 """
 import argparse
@@ -36,7 +36,6 @@ def main():
     parser.add_argument('--still-at',default='7,10')
     parser.add_argument('--cold',action='store_true')
     args=parser.parse_args()
-    if not os.environ.get('GPU_LEASE_ID'):raise SystemExit('gpu-run reservation required')
     if not os.environ.get('AGENT_SANDBOX_INSTANCE'):raise SystemExit('private sandbox required')
     runtime_dir=Path(os.environ['XDG_RUNTIME_DIR'])
     instance=None

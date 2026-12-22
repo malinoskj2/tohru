@@ -129,39 +129,29 @@ compatibility. The screenshot/gallery path was not needed; no media was generate
 
 ## Unexecuted combined gates
 
-Restore the shared admission service/tool first. The current sandbox cannot run
-these by bypassing it. No host activation/switch/merge is part of these commands.
-Reserve the full Nix daemon lifetime; daemon work can escape the caller's cgroup.
-Do not nest reservations when RESOURCE_JOB_ID/GPU_LEASE_ID is already set.
+No host activation/switch/merge is part of these commands. Nix builds run in the
+daemon, outside the caller's cgroup.
 
 CPU/RAM gate (use the prepared source above or prepare a fresh destination first):
 
 ```sh
-resource-run --cpu 4 --ram 8GiB --project tohru --name "portability Rust verification" --category build -- \
-  bash tests/portability-heavy.sh
-resource-run --cpu 4 --ram 8GiB --project tohru --name "portability Nix package" --category build -- \
-  nix build --no-link .#tohru
-resource-run --cpu 2 --ram 4GiB --project tohru --name "portability NixOS evaluation" --category test -- \
-  nix eval --impure --json --expr 'let t=builtins.getFlake ("path:"+toString ./.); in import ./nix/tests/nixos.nix { nixpkgs=t.inputs.nixpkgs; tohru=t; }'
+bash tests/portability-heavy.sh
+nix build --no-link .#tohru
+nix eval --impure --json --expr 'let t=builtins.getFlake ("path:"+toString ./.); in import ./nix/tests/nixos.nix { nixpkgs=t.inputs.nixpkgs; tohru=t; }'
 # Point this at a caller-approved existing Home Manager source/flake:
 export TOHRU_HOME_MANAGER_SOURCE=/absolute/path/to/home-manager
-resource-run --cpu 2 --ram 4GiB --project tohru --name "portability HM evaluation" --category test -- \
-  nix eval --impure --json --expr 'let t=builtins.getFlake ("path:"+toString ./.); hm=builtins.getFlake ("path:"+builtins.getEnv "TOHRU_HOME_MANAGER_SOURCE"); in import ./nix/tests/home-manager.nix { pkgs=t.inputs.nixpkgs.legacyPackages.x86_64-linux; homeManager=hm; tohru=t; }'
+nix eval --impure --json --expr 'let t=builtins.getFlake ("path:"+toString ./.); hm=builtins.getFlake ("path:"+builtins.getEnv "TOHRU_HOME_MANAGER_SOURCE"); in import ./nix/tests/home-manager.nix { pkgs=t.inputs.nixpkgs.legacyPackages.x86_64-linux; homeManager=hm; tohru=t; }'
 ```
 
 Native private-display gate, only after the build passes and sandbox display/tool
-setup is available. These suites require exclusive graphics admission:
+setup is available. Run these suites while nothing else is using the GPU:
 
 ```sh
 runtime="$PWD/.tmp/portability-verified-runtime/target/release/pleamar"
-resource-run --exclusive --cpu 4 --ram 8GiB --vram 4GiB --project tohru --name "portability native bar" --category test -- \
-  python3 tests/bar/native.py --runtime "$runtime" --services-only
-resource-run --exclusive --cpu 4 --ram 8GiB --vram 4GiB --project tohru --name "portability native launcher" --category test -- \
-  python3 tests/bar/native.py --runtime "$runtime" --launcher-only
-resource-run --exclusive --cpu 4 --ram 8GiB --vram 4GiB --project tohru --name "portability native settings" --category test -- \
-  bash tests/native-settings.sh --runtime "$runtime" --settings
-resource-run --exclusive --cpu 4 --ram 8GiB --vram 4GiB --project tohru --name "portability native session" --category test -- \
-  bash tests/session/native.sh --runtime "$runtime" --notifications
+python3 tests/bar/native.py --runtime "$runtime" --services-only
+python3 tests/bar/native.py --runtime "$runtime" --launcher-only
+bash tests/native-settings.sh --runtime "$runtime" --settings
+bash tests/session/native.sh --runtime "$runtime" --notifications
 ```
 
 Still required beyond those automated suites: actual non-Hyprland ext-workspace

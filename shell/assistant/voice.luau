@@ -889,7 +889,7 @@ return function(assistant, puppet, flight, service_executable)
         next[#next + 1] = "--source"
         next[#next + 1] = value("assistant.voice_source", "")
         local profile_keys = {
-            "vram_threshold_percent", "hidden_unload_seconds", "queue_timeout_seconds", "model_root",
+            "vram_threshold_percent", "hidden_unload_seconds", "model_root",
             "low.device", "low.precision", "high.enabled", "high.device", "high.precision", "high.python",
             "high.tts_model", "high.tts_speaker", "high.asr_model", "high.vram_mib",
         }

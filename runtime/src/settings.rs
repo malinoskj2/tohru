@@ -102,7 +102,6 @@ pub enum Key {
     AssistantKwsModel,
     AssistantVoiceProfileThreshold,
     AssistantVoiceProfileUnloadSeconds,
-    AssistantVoiceProfileQueueSeconds,
     AssistantVoiceProfileModelRoot,
     AssistantVoiceLowDevice,
     AssistantVoiceLowPrecision,
@@ -201,7 +200,7 @@ pub const ORCA_OFFLINE_MODES: [&str; 2] = ["error", "local"];
 pub const QUICK_VOICE_TRANSPORTS: [&str; 2] = ["api", "cli"];
 
 impl Key {
-    pub const ALL: [Self; 129] = [
+    pub const ALL: [Self; 128] = [
         Self::ShortcutsMode,
         Self::ShortcutLauncher,
         Self::ShortcutSession,
@@ -279,7 +278,6 @@ impl Key {
         Self::AssistantKwsModel,
         Self::AssistantVoiceProfileThreshold,
         Self::AssistantVoiceProfileUnloadSeconds,
-        Self::AssistantVoiceProfileQueueSeconds,
         Self::AssistantVoiceProfileModelRoot,
         Self::AssistantVoiceLowDevice,
         Self::AssistantVoiceLowPrecision,
@@ -418,9 +416,6 @@ impl Key {
             }
             Self::AssistantVoiceProfileUnloadSeconds => {
                 "assistant.voice_profiles.hidden_unload_seconds"
-            }
-            Self::AssistantVoiceProfileQueueSeconds => {
-                "assistant.voice_profiles.queue_timeout_seconds"
             }
             Self::AssistantVoiceProfileModelRoot => "assistant.voice_profiles.model_root",
             Self::AssistantVoiceLowDevice => "assistant.voice_profiles.low.device",
@@ -602,9 +597,6 @@ impl Key {
             Self::AssistantVoiceProfileUnloadSeconds => {
                 (&["assistant", "voice_profiles"], "hidden_unload_seconds")
             }
-            Self::AssistantVoiceProfileQueueSeconds => {
-                (&["assistant", "voice_profiles"], "queue_timeout_seconds")
-            }
             Self::AssistantVoiceProfileModelRoot => {
                 (&["assistant", "voice_profiles"], "model_root")
             }
@@ -719,7 +711,6 @@ impl Key {
             Self::AssistantTtsPitch => Some((-12, 12)),
             Self::AssistantVoiceProfileThreshold => Some((1, 100)),
             Self::AssistantVoiceProfileUnloadSeconds => Some((0, 86400)),
-            Self::AssistantVoiceProfileQueueSeconds => Some((1, 3600)),
             Self::AssistantVoiceHighVramMib => Some((0, 262_144)),
             _ => None,
         }
@@ -819,7 +810,6 @@ impl Key {
             Self::AssistantTtsPitch => Value::Integer(3),
             Self::AssistantVoiceProfileThreshold => Value::Integer(50),
             Self::AssistantVoiceProfileUnloadSeconds => Value::Integer(5),
-            Self::AssistantVoiceProfileQueueSeconds => Value::Integer(60),
             Self::AssistantVoiceHighVramMib => Value::Integer(0),
             Self::AssistantVoiceLowDevice => Value::Text(VOICE_LOW_DEVICES[0].to_owned()),
             Self::AssistantVoiceLowPrecision => Value::Text(VOICE_LOW_PRECISIONS[0].to_owned()),

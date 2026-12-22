@@ -19,5 +19,5 @@ and only after it exits successfully runs `systemctl suspend`. hypridle's
 is locked before sleep.
 
 All development execution uses a private compositor and private session/system
-buses, with explicit coordinator GPU allocation first. No live login session
+buses. No live login session
 lock/power commands or live bus service names are permitted.

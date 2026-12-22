@@ -19,8 +19,8 @@ post-restoration observation interval with zero later writes for retired IDs.
 reports blocked. tools/voice-native-contract.py and `tohru-voice-native --replay`
 provide finite CPU/model entrypoints.
 Before choosing a model read MODEL_ROOT/catalog.json, readiness.json and README.md,
-check files plus runtime/base/adapter compatibility, then use a foreground gpu-run
-reservation including teardown (reuse GPU_LEASE_ID, never nest). Missing models
+check files plus runtime/base/adapter compatibility and free VRAM, then keep the
+model process in the foreground through teardown. Missing models
 need host `systemctl --user start local-models-sync.service`, never a downloader.
 Private Pulse/display and authored corpus are prerequisites; no physical audio.
 
@@ -33,4 +33,4 @@ count/nonzero PCM, exact IDs and missing clocks recorded as null. Submitted PCM
 and nonzero null monitor prove no human hearing. Expiry must admit typed retirement
 before restoration, preserve isolation on rejection, tolerate partial setup/cleanup
 twice and reject external routing/drop-in edits. These operations are not implemented
-by the CPU runner. Host defaults/device/scheduler settings must not be changed.
+by the CPU runner. Host defaults and device settings must not be changed.

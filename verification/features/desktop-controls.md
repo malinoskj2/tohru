@@ -16,8 +16,7 @@ twice to check no duplicate instance. Power actions use recorded stand-ins.
 `python3 tools/verify/verify.py doctor --scenario desktop-controls --target sandbox --json`
 reports blocked. Follow tests/WINDOW-RUNNER.md, tests/native-settings.sh and
 tests/session/native.sh only with their private bus/display/Pulse/config and owned
-processes. Prerequisites include sandbox display and virtual input; ordinary browser
-or compositor does not require GPU reservation. This wrapper does not yet compose them.
+processes. Prerequisites include sandbox display and virtual input. This wrapper does not yet compose them.
 
 ## Gotchas
 

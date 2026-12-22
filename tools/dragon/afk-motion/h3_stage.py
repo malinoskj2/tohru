@@ -12,8 +12,6 @@ from pathlib import Path
 import sys
 import time
 
-if not os.environ.get('GPU_LEASE_ID'):
-    raise SystemExit('FL2VA stage requires foreground shared-scheduler admission')
 stage,job_path=sys.argv[1:]
 job=json.loads(Path(job_path).read_text());work=Path(job_path).parent
 models=Path(job['models']);backend=Path(job['backend'])

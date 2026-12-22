@@ -200,12 +200,8 @@ mod tests {
     use clap::Parser;
 
     #[test]
-    #[ignore = "requires the pinned shared voice artifacts and an explicit scheduler reservation"]
+    #[ignore = "requires the pinned shared voice artifacts under MODEL_ROOT"]
     fn background_admission_releases_the_foreground_before_synthesis() {
-        assert!(
-            std::env::var_os("GPU_LEASE_ID").is_some(),
-            "run this model-backed test inside gpu-run"
-        );
         crate::acoustic::initialize().unwrap();
         let root =
             std::path::PathBuf::from(std::env::var_os("MODEL_ROOT").expect("MODEL_ROOT required"))

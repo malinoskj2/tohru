@@ -2,7 +2,7 @@
 
 `tools/verify/gate.py --deep` (turn, motion, flow, SAM 2.1 parts, OpenCLIP identity against Cell 165) over
 `tools/verify/gate-corpus.json`. The current gate uses SAM 3.1. Rerun with
-`gpu-run --vram 16GiB -- local-models run sam3.1 openclip-vit-h-14 -- sam3-python tools/verify/gate-calibrate.py --deep`.
+`local-models run sam3.1 openclip-vit-h-14 -- sam3-python tools/verify/gate-calibrate.py --deep`.
 The CPU stages use the motion.py dependencies.
 
 | Clip | Expected | Gate | Score | Checks that fired | Why it is in the corpus |

@@ -363,7 +363,6 @@ class Harness:
                  "--tts-model", str(MODELS / "voice-kokoro"), "--source", "test-source"]
         if self.args.profile == "tomoko":
             argv += ["--profiles", json.dumps({"model_root": str(MODELS.parent), "vram_threshold_percent": 95,
-                                               "queue_timeout_seconds": self.args.queue_timeout,
                                                "high": {"enabled": True, "python": self.args.python,
                                                         "tts_model": "voice-tomoko", "tts_speaker": "kuroki_tomoko"}})]
         espeak = Path(find_espeak()).parent
@@ -371,8 +370,6 @@ class Harness:
                    TOHRU_VOICE_ENV_READY="1", TOHRU_VOICE_LOG="info", TOHRU_VOICE_SOURCE="test-source",
                    TOHRU_VOICE_SINK="test-sink", TOHRU_VOICE_LOCK_FILE=str(self.out / "lock"),
                    ORT_DYLIB_PATH=self.args.ort_library)
-        if self.args.profile == "kokoro":
-            env.pop("GPU_LEASE_ID", None)
         self.stderr = (self.out / "voice-stderr.log").open("w")
         self.voice = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=self.stderr, text=True, bufsize=1)
@@ -481,12 +478,12 @@ class Harness:
             self.voice.stdin.write(json.dumps(message) + "\n")
             self.voice.stdin.flush()
 
-    def reservation_pid(self):
-        """The gpu-run under this voice service, whose pid gpu-status reports for the lease."""
+    def worker_pid(self):
+        """The high-VRAM worker under this voice service."""
         for task in Path(f"/proc/{self.voice.pid}/task").iterdir():
             for child in (task / "children").read_text().split():
                 try:
-                    if "gpu_scheduler" in Path(f"/proc/{child}/cmdline").read_text():
+                    if "tohru-voice-qwen3-worker" in Path(f"/proc/{child}/cmdline").read_text():
                         return int(child)
                 except OSError:
                     pass
@@ -506,18 +503,18 @@ class Harness:
 
     def hide(self):
         """Ends the conversation and hides her as the controller does, then times the release."""
-        pid = self.reservation_pid()
+        pid = self.worker_pid()
         used_before = gpu_used_mib()
         self.send(cmd="end")
         hidden = time.monotonic_ns()
         self.send(cmd="presence", visible=False)
         self.wait(lambda e: e.get("event") == "profile" and e.get("active") == "low", 60)
         unloaded = time.monotonic_ns()
-        while pid and any(j.get("pid") == pid for j in gpu_jobs()) and time.monotonic_ns() - hidden < 60e9:
+        while pid and Path(f"/proc/{pid}").exists() and time.monotonic_ns() - hidden < 60e9:
             time.sleep(0.05)
         released = time.monotonic_ns()
         time.sleep(1.0)
-        return {"reservation_pid": pid, "unload_ms": (unloaded - hidden) / 1e6, "lease_gone_ms": (released - hidden) / 1e6,
+        return {"worker_pid": pid, "unload_ms": (unloaded - hidden) / 1e6, "worker_gone_ms": (released - hidden) / 1e6,
                 "gpu_used_mib_before": used_before, "gpu_used_mib_after": gpu_used_mib()}
 
     def utter(self, name, wav):
@@ -759,13 +756,6 @@ class Harness:
         return results
 
 
-def gpu_jobs():
-    try:
-        return json.loads(subprocess.run(["gpu-status", "--json"], capture_output=True, text=True, timeout=10).stdout)["jobs"]
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return []
-
-
 def gpu_used_mib():
     try:
         return int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
@@ -808,7 +798,6 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--named", action="store_true",
                         help="Say her name and the request in one breath, with no separate wake word")
-    parser.add_argument("--queue-timeout", type=int, default=60, help="assistant.voice_profiles.queue_timeout_seconds")
     args = parser.parse_args()
     if args.hidden and args.profile != "tomoko":
         parser.error("--hidden needs --profile tomoko")

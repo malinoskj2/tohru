@@ -33,7 +33,6 @@ const { values: args } = parseArgs({
     compositor: { type: "string" },
     look: { type: "string", default: "/run/host-hypr" },
     jobs: { type: "string" },
-    sessions: { type: "boolean" },
   },
   allowNegative: true,
 });
@@ -618,7 +617,6 @@ async function main() {
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`--jobs takes a positive whole number, not ${args.jobs}`);
   // A session takes seconds to start, so a short --only run without --jobs keeps a few components in each.
   const groups = plan(selected, args.jobs ? jobs : Math.min(jobs, Math.ceil(selected.length / 6)));
-  if (args.sessions) return console.log(groups.length);
   if (!args.package || !args.runtime) throw new Error("pass --package and --runtime; tools/component-shots.sh does this");
   const out = resolve(args.out ?? join(ROOT, ".tmp/component-shots", new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")));
   mkdirSync(out, { recursive: true });

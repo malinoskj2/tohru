@@ -25,7 +25,7 @@ instead of taking a new screenshot. They must exist only while she is shown.
 
 ## Driving it with the desktop driver
 
-Preconditions: baseline private native instance and runtime/GPU lease from the
+Preconditions: baseline private native instance and runtime from the
 [index](README.md#desktop-driver), a writable `/dev/shm` (the driver puts the
 captures there through `TOHRU_SCREENS_DIR`), and `wayland-info` on `PATH` so frames are
 filed under `HEADLESS-1` rather than `all`.

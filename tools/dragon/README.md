@@ -28,15 +28,14 @@ Face cells have transparent gutters; only changed eyes/mouth pixels have opacity
 
 ## Regenerate the interpolation
 
-The cloud art and registration are retained, so this stage does not regenerate characters. Read `$MODEL_ROOT/catalog.json`, `readiness.json` and `README.md` before selecting the local model. Shared `rife` and the `frame-interpolation/rife/rife49.pth` alias must be ready; the script refuses missing weights rather than downloading. Respect `/etc/resource-scheduler/mode`; use `resource-run` on Slurm. Otherwise:
+The cloud art and registration are retained, so this stage does not regenerate characters. Read `$MODEL_ROOT/catalog.json`, `readiness.json` and `README.md` before selecting the local model. Shared `rife` and the `frame-interpolation/rife/rife49.pth` alias must be ready; the script refuses missing weights rather than downloading. Then run:
 
 ```sh
-gpu-run --vram 6GiB --name 'Tohru drawn hover interpolation' -- \
-  frame-interp-python tools/dragon/interpolate.py
+frame-interp-python tools/dragon/interpolate.py
 python3 tools/dragon/pack.py --preview .tmp/full-body/keys
 ```
 
-The selected five drawings per sequence are face-registered, with translation clamped to safe margins. RIFE 4.9 inserts three frames per interval. Premultiplied RGB and alpha are interpolated separately; alpha is clamped above premultiplied colour. Original endpoints are locked exactly. The model is cached inside this offline process, then released when the process exits; the reservation lasts through cleanup. The recorded peak PyTorch allocation at 300 × 300 was 83,891,200 bytes; this is not the whole CUDA process footprint. The 6 GiB reservation includes a conservative safety margin.
+The selected five drawings per sequence are face-registered, with translation clamped to safe margins. RIFE 4.9 inserts three frames per interval. Premultiplied RGB and alpha are interpolated separately; alpha is clamped above premultiplied colour. Original endpoints are locked exactly. The model is cached inside this offline process, then released when the process exits. The recorded peak PyTorch allocation at 300 × 300 was 83,891,200 bytes; this is not the whole CUDA process footprint. Leave about 6 GiB of VRAM free, which includes a conservative safety margin.
 
 Initial optical-flow, ToonCrafter and mesh attempts were rejected for ghosting, anatomy drift or poor matting. They are development evidence in `.tmp/full-body/rejected-methods` and `.tmp/full-body/toon*`, not runtime sources. The selected workflow uses curated drawn intermediates with non-generative interpolation.
 

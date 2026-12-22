@@ -110,7 +110,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--spec', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--gpu-slot', required=True, help='coordinator allocation receipt/identifier')
     parser.add_argument('--rounds', default=5, type=int)
     parser.add_argument('--warmup', default=10, type=float)
     parser.add_argument('--seconds', default=30, type=float)
@@ -136,7 +135,7 @@ def main():
             parser.error(f'{side} process PIDs must be positive integers')
     output.mkdir(parents=True, exist_ok=False)
     rows = []
-    record = {'spec': config, 'gpu_slot': args.gpu_slot, 'warmup': args.warmup,
+    record = {'spec': config, 'warmup': args.warmup,
               'seconds': args.seconds, 'rounds': args.rounds, 'trials': rows,
               'limits': 'CPU/memory snapshots only; no GPU duration/presentation/latency/soak acceptance; short-lived children may escape boundary census'}
     (output / 'raw.json').write_text(json.dumps(record, indent=2) + '\n')

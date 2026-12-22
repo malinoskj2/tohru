@@ -27,8 +27,7 @@ and audio are scripted. It does not prove live Home, desktop UX or hearing.
 
 `tools/verify/desktop.py run --feature calendar|settings|screens --runtime PLEAMAR` owns
 launch, instance doctor, drive, capture and cleanup in one foreground process.
-Run it inside `gpu-run --vram 4GiB` (or directly when `GPU_LEASE_ID` is set); it
-refuses to drive without a lease. Pass the patched Pleamar 0.8.16 executable
+Pass the patched Pleamar 0.8.16 executable
 explicitly, never the first store match or stock Pleamar.
 `tools/verify/desktop.py doctor --runtime PLEAMAR` is the read-only prerequisite
 check (tools, capability marker, hashes); it does not claim an instance is healthy.
@@ -86,8 +85,7 @@ It runs the fifteen-file admission and responsive Home suite and two typechecks 
 workers. Every subprocess has its own session, a 180-second deadline per command
 (override 0–1800 seconds), and a streaming 2 MiB combined output budget. Its entire
 owned group is killed on completion/overflow/timeout, and its direct child reaped.
-The runner does not acquire GPU leases for these CPU-only tests and disables
-persistent sccache startup. It does not stop shared caches or leases.
+The runner disables persistent sccache startup and does not stop shared caches.
 Run locks prevent concurrent lifecycle changes; a source lock prevents two runs
 from sharing writable native indexes/caches. Separate prepared trees can run apart.
 An operation that cannot acquire the run lock returns incomplete without writing
@@ -98,7 +96,7 @@ Cleanup is repeatable after a completed drive, preserves private files and all
 attempts, and touches no host settings. An interrupted driver without durable
 reaping proof returns cleanup_failed, never guesses PID ownership or reports
 restoration. Abrupt-controller-death recovery, descendant reparenting/reaping,
-and lease-held sccache lifetime proof remain prerequisites for future model/host
+and sccache lifetime proof remain prerequisites for future model/host
 drivers. Do not use this runner for those workloads.
 
 ## Evidence contract
@@ -121,7 +119,7 @@ by helpers. File hashes detect alteration, not malicious forgery or external tru
 | observations.jsonl | Bounded native test log references, scripted adapter labels; no invented request/player observations |
 | assertions.json | Required native boundaries, number of commands, actual scenario outcome, omitted boundaries |
 | before.json / after.json | Selected source identity, no-host-effects declaration, owned process cleanup result; no invented host snapshots |
-| resources.json | Owned CPU child receipts and cleanup phase; no GPU lease |
+| resources.json | Owned CPU child receipts and cleanup phase |
 | timings.json | Wall action bounds and raw monotonic command durations; no latency or speedup claim |
 | result.json | Outcome, proof scope, remaining gates and absolute run path |
 | collection-complete.json | Schema v1 marker, exact run/collection/action bounds, cursor, all hashes, collector exit; see tools/verify/evidence.schema.json |
@@ -146,5 +144,5 @@ interactive Codex/Claude discovery and full feature coverage remain unverified.
 
 Later phases require actual Home/provider authority and private instance endpoints,
 independent typed-retirement expiry and conflict-safe restoration, exact package
-pins, scheduler-owned real model runs, supervisor lifetime proof and owner listening.
+pins, real model runs, supervisor lifetime proof and owner listening.
 No mock, source test, submitted PCM or null monitor implies host UX acceptance.

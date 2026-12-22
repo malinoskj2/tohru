@@ -23,7 +23,7 @@ helpers as required by the suite and isolated application desktop entries. Read
 
 - **Existing harness.** The repository command is
   `python3 tests/bar/native.py --runtime "$verify_runtime" --launcher-only`;
-  run under an exclusive GPU lease with its documented native loader setup.
+  run it with its documented native loader setup.
   It owns its private transport; do not forward `tohru launcher` to host IPC.
 - **Lifecycle variant.** `--lifecycle-only` selects
   `tests/launcher/lifecycle.py`. Inspect the suite's own evidence summary and logs.

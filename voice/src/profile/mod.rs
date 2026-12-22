@@ -1,5 +1,5 @@
-//! Voice profiles: the always-loaded CPU profile, and the high-VRAM profile that loads under
-//! `gpu-run` while Tohru is on screen and GPU memory allows.
+//! Voice profiles: the always-loaded CPU profile, and the high-VRAM profile that loads
+//! while Tohru is on screen and GPU memory allows.
 mod catalog;
 pub mod config;
 mod gpu;
@@ -23,7 +23,7 @@ pub use worker::{HighError, HighVoice};
 
 /// How long an answer holds its first words for a reload in progress before speaking with low.
 const RELOAD_WAIT: Duration = Duration::from_secs(3);
-/// A reload older than this is stuck in the scheduler's queue, not loading, so nothing waits.
+/// A reload older than this is slow or stuck, so nothing waits for it.
 const RELOAD_FRESH: Duration = Duration::from_secs(20);
 
 /// The selector's event queue, which its waiter threads also post their results to.
@@ -95,7 +95,7 @@ impl Selector {
         }
     }
 
-    /// Releases the reservation before the service exits.
+    /// Ends the worker before the service exits.
     pub fn shutdown(mut self) {
         self.profiles.send(Event::Shutdown);
         if let Some(thread) = self.thread.take() {
@@ -294,7 +294,7 @@ mod tests {
         *profiles.loading.lock().unwrap() = Instant::now().checked_sub(RELOAD_FRESH);
         assert!(
             profiles.high_soon(&|| false).is_none(),
-            "a load still queued long after it began answers with low"
+            "a load still unfinished long after it began answers with low"
         );
         assert!(started.elapsed() < Duration::from_millis(100));
 

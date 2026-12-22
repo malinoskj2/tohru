@@ -592,7 +592,7 @@ def main():
     ap.add_argument("--label", default="clip")
     ap.add_argument("--display-size", type=int, default=166, help="art canvas long side on screen")
     ap.add_argument("--fps", type=float, default=24)
-    ap.add_argument("--deep", action="store_true", help="also run SAM 3.1 part tracking and OpenCLIP identity (GPU; run under gpu-run)")
+    ap.add_argument("--deep", action="store_true", help="also run SAM 3.1 part tracking and OpenCLIP identity (GPU)")
     ap.add_argument("--sheet", help="model sheet: a PNG or a folder of RGBA view PNGs (default: Cell 165)")
     ap.add_argument("--approved", help="approved clip for motion.py's calibration (default: the approved right landing)")
     ap.add_argument("--no-motion", action="store_true")

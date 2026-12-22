@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exclusive GPU slot required. No live display/bus or real power/auth commands.
+# Run it while nothing else is using the GPU. No live display/bus or real power/auth commands.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$root/.tmp"

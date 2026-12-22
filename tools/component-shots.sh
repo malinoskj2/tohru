@@ -34,10 +34,4 @@ if [[ $compositor != sway ]]; then
     fi
 fi
 
-cmd=(node "$tool/main.ts" --package "$links/result" --runtime "$links/result-1/bin/pleamar" --icons "$links/papirus/share" "$@")
-if [[ -n ${GPU_LEASE_ID:-} ]]; then
-    exec "${cmd[@]}"
-fi
-sessions=$("${cmd[@]}" --sessions)
-# Measured peak: about 1.6 GiB per session, with either compositor.
-exec gpu-run --vram "$((1024 + sessions * 1792))MiB" --name "Tohru component screenshots ($sessions sessions)" -- "${cmd[@]}"
+exec node "$tool/main.ts" --package "$links/result" --runtime "$links/result-1/bin/pleamar" --icons "$links/papirus/share" "$@"

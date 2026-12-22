@@ -18,7 +18,7 @@ and typed answers stay text-only. Missing seed state fails the journey.
 `python3 tools/verify/verify.py doctor --scenario home-direct --target sandbox --json`
 reports blocked. Required before implementation: real local coordinating caller,
 private bus/display/Pulse/IPC instance, history/registry identity, event subscription
-before action, real provider and model readiness with scheduler reservation.
+before action, real provider and model readiness.
 Reuse bin/tohru-voice-status and its tests in desktop/ for its bounded status boundary;
 its simulated replies do not establish native admission or this journey.
 

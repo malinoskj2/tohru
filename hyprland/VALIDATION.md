@@ -50,7 +50,7 @@ No claim of visual/performance acceptance follows from these static checks.
 
 ## Remaining private compositor validation
 
-Request the coordinator's exclusive GPU test slot first. Use a private sandbox
+Run it while nothing else is using the GPU. Use a private sandbox
 display and D-Bus, exact candidate compositor/plugin derivations, fixed stimulus
 and the same reference configuration. Verify the compositor actually presents on
 the hardware adapter before recording any visual/performance conclusion. Store

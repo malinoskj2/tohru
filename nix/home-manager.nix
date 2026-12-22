@@ -24,7 +24,6 @@ let
   profileSettings = lib.filterAttrs (_: v: v != { }) (
     setIf profiles.vramThresholdPercent { vram_threshold_percent = profiles.vramThresholdPercent; }
     // setIf profiles.hiddenUnloadSeconds { hidden_unload_seconds = profiles.hiddenUnloadSeconds; }
-    // setIf profiles.queueTimeoutSeconds { queue_timeout_seconds = profiles.queueTimeoutSeconds; }
     // setIf profiles.modelRoot { model_root = profiles.modelRoot; }
     // {
       low = setIf profiles.low.precision { precision = profiles.low.precision; };
@@ -108,6 +107,10 @@ let
   };
 
 in {
+  imports = [
+    (lib.mkRemovedOptionModule [ "programs" "tohru" "assistant" "voiceProfiles" "queueTimeoutSeconds" ]
+      "The high-VRAM voice profile checks free VRAM and never queues.")
+  ];
   options.programs.tohru = {
     enable = lib.mkEnableOption "the Tohru shell package and its managed settings";
     package = lib.mkOption {
@@ -248,17 +251,12 @@ in {
         vramThresholdPercent = lib.mkOption {
           type = lib.types.nullOr (lib.types.ints.between 1 100);
           default = null;
-          description = "When Tohru appears, the high-VRAM profile loads only if the GPU's committed VRAM (measured use, with running `gpu-run` reservations at their full budget) is below this percentage. Written to `assistant.voice_profiles.vram_threshold_percent`; `null` leaves it to the user's config (50).";
+          description = "When Tohru appears, the high-VRAM profile loads only if the GPU's VRAM use, as `nvidia-smi` reports it, is below this percentage and its models fit in the free VRAM. Written to `assistant.voice_profiles.vram_threshold_percent`; `null` leaves it to the user's config (50).";
         };
         hiddenUnloadSeconds = lib.mkOption {
           type = lib.types.nullOr (lib.types.ints.between 0 86400);
           default = null;
-          description = "How long Tohru stays hidden (no dragon, no popup) before the high-VRAM profile unloads and releases its GPU reservation; 0 unloads at once. Written to `assistant.voice_profiles.hidden_unload_seconds`; `null` leaves it to the user's config (5).";
-        };
-        queueTimeoutSeconds = lib.mkOption {
-          type = lib.types.nullOr (lib.types.ints.between 1 3600);
-          default = null;
-          description = "How long the high-VRAM profile waits in the GPU scheduler's queue before staying on the low profile. Written to `assistant.voice_profiles.queue_timeout_seconds`; `null` leaves it to the user's config (60).";
+          description = "How long Tohru stays hidden (no dragon, no popup) before the high-VRAM profile unloads and frees its GPU memory; 0 unloads at once. Written to `assistant.voice_profiles.hidden_unload_seconds`; `null` leaves it to the user's config (5).";
         };
         modelRoot = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
@@ -277,8 +275,8 @@ in {
           description = ''
             Let Tohru load the high-VRAM voice profile on the GPU when she appears and
             VRAM use is below the threshold (`assistant.voice_profiles.high.enabled`).
-            It runs under a `gpu-run` reservation for as long as its models are
-            loaded; the CPU profile stays loaded and answers until it is ready.
+            The check runs `nvidia-smi`, which must be on the service's `PATH`. The
+            CPU profile stays loaded and answers until the models are ready.
             `null` leaves it to the user's config (off).
           '';
         };
@@ -291,7 +289,7 @@ in {
           type = lib.types.nullOr lib.types.str;
           default = null;
           example = "/opt/tohru-voice-gpu/bin/python3";
-          description = "An interpreter with torch (CUDA), numpy and faster-qwen3-tts (and faster-whisper when `asrModel` is set), written to `assistant.voice_profiles.high.python`; it runs the packaged `tohru-voice-qwen3-worker` inside the reservation. Tohru installs no Python packages; enabled without it, the high profile is refused with an error.";
+          description = "An interpreter with torch (CUDA), numpy and faster-qwen3-tts (and faster-whisper when `asrModel` is set), written to `assistant.voice_profiles.high.python`; it runs the packaged `tohru-voice-qwen3-worker`. Tohru installs no Python packages; enabled without it, the high profile is refused with an error.";
         };
         high.ttsModel = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
@@ -311,7 +309,7 @@ in {
         high.vramMib = lib.mkOption {
           type = lib.types.nullOr (lib.types.ints.between 0 262144);
           default = null;
-          description = "The `gpu-run --vram` budget in MiB; 0 estimates it from the catalog's file sizes. Written to `assistant.voice_profiles.high.vram_mib`; `null` leaves it to the user's config (0).";
+          description = "The free VRAM the high-VRAM models need before they load, in MiB; 0 estimates it from the catalog's file sizes. Written to `assistant.voice_profiles.high.vram_mib`; `null` leaves it to the user's config (0).";
         };
       };
       tts.loadOnConversation = lib.mkOption {

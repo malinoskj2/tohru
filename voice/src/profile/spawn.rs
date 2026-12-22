@@ -5,7 +5,7 @@
 
 use std::{os::unix::process::CommandExt, process::Command};
 
-/// The reservation must end if the voice service dies without stopping it.
+/// The worker must end if the voice service dies without stopping it.
 pub(super) fn die_with_parent(command: &mut Command) {
     // SAFETY: the hook only calls prctl, which is async-signal-safe and touches no memory
     // shared with the parent.

@@ -40,20 +40,21 @@ bar's `PATH`.
 
 The low profile runs on the CPU and is always loaded. With
 `assistant.voice_profiles.high.enabled`, the service loads the high profile while
-Tohru is on screen and GPU memory use is under `vram_threshold_percent`:
+Tohru is on screen, GPU memory use is under `vram_threshold_percent` and the
+models fit in what is free:
 
 - It resolves `tts_model` (and the optional `asr_model`) in `$MODEL_ROOT`'s
   catalog and readiness files. Nothing is downloaded.
-- It reserves the GPU with `gpu-run --vram`, using `vram_mib` or an estimate
-  from the catalog's file sizes, and waits at most `queue_timeout_seconds` in the
-  queue.
-- Inside the reservation, `high.python` runs `tohru-voice-qwen3-worker`, which
+- It reads the first GPU's memory from `nvidia-smi`. The models need `vram_mib`, or
+  an estimate from the catalog's file sizes; with less than that free, she stays
+  on the low profile and the next appearance checks again.
+- `high.python` runs `tohru-voice-qwen3-worker`, which
   loads faster-qwen3-tts (and faster-whisper for `asr_model`) from local files.
 - The service and worker talk over a private Unix socket. Each frame is a 4-byte
   big-endian header length, a JSON header and an optional body of float32
   samples. Speech streams in chunks and can be cancelled between chunks.
 - After Tohru hides, the worker unloads after `hidden_unload_seconds` (5 by
-  default), which releases the reservation. Showing her, or hearing her name in
+  default), which frees its GPU memory. Showing her, or hearing her name in
   a partial transcript, loads it again. An answer that begins while a reload is
   under way holds its first words for up to 3 s for it, then speaks with low.
 
@@ -73,7 +74,6 @@ is:
 
 ```sh
 printf '%s\n' '{"op":"recognize","audio":"/absolute/path/to/input.wav"}' |
-  gpu-run --vram 1GiB --name 'native voice verification' -- \
   .tmp/native-voice/bin/tohru-voice-native --evaluate \
   --asr-model "$MODEL_ROOT/by-name/voice-asr"
 ```
@@ -100,7 +100,7 @@ ASR, and turn state machine without a microphone. Replay emits protocol events
 and does not call an assistant provider.
 
 The contract runner `tools/voice-native-contract.py` runs the packaged service
-with real models and fake audio utilities inside a reservation. It checks stale
+with real models and fake audio utilities. It checks stale
 generations, submitted PCM, the session lock, cancellation and EOF cleanup. Its
 `--ort-library` argument must name the native library supplied by the Nix
 package. `--new-contracts` also checks admitted background tasks, canonical

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Requires an exclusive GPU slot; Python owns its private bus/display and cleanup.
+# Run it while nothing else is using the GPU; Python owns its private bus/display and cleanup.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/runtime/pleamar/dev-env.sh"

@@ -1,7 +1,7 @@
 # Finite native launcher lifecycle
 
 Requires coordinator source assessment, cleared runner cleanup/isolation review,
-shared patched runtime and explicit exclusive GPU/private-display allocation.
+the shared patched runtime, a private display and an otherwise idle GPU.
 No heavy build needed. The unchanged source-only/CPU checks are not this run.
 
     source runtime/pleamar/dev-env.sh

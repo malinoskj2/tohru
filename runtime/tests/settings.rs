@@ -1353,7 +1353,6 @@ fn voice_profiles_defaults_validation_and_nested_tables() {
     for (key, invalid) in [
         (Key::AssistantVoiceProfileThreshold, Value::Integer(0)),
         (Key::AssistantVoiceProfileThreshold, Value::Integer(101)),
-        (Key::AssistantVoiceProfileQueueSeconds, Value::Integer(0)),
         (Key::AssistantVoiceHighVramMib, Value::Integer(-1)),
         (Key::AssistantVoiceLowDevice, Value::Text("cuda".into())),
         (

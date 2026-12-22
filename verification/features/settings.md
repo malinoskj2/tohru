@@ -19,11 +19,11 @@ effective value and the writable configuration.
 
 ## Driving it with the desktop driver
 
-Preconditions: fresh baseline with writable disposable configuration, patched
-runtime and a GPU lease. No managed overlay is installed in this journey.
+Preconditions: fresh baseline with writable disposable configuration and a
+patched runtime. No managed overlay is installed in this journey.
 
 - **CLI edit.** Run `tools/verify/desktop.py run --feature settings --runtime "$verify_runtime"`
-  inside the lease. The public config command must write corner size 29.
+  The public config command must write corner size 29.
 - **Second views.** The driver captures actual persisted `config.toml` and public
   `settings-status.json` after reload; both must show 29 and no settings error.
   Inspect `settings.png` and `settings.json` for the actual bar identity.

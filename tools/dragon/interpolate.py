@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Interpolate curated cloud-drawn inbetweens with the shared RIFE 4.9 model.
-Run through gpu-run and frame-interp-python. It does not download/copy weights.
+Run through frame-interp-python. It does not download/copy weights.
 """
 import importlib.util
 import json
@@ -41,8 +41,6 @@ def main():
     ready=json.loads((model_root/'readiness.json').read_text())['entries']
     if ready['rife']['status'] != 'ready' or not (model_root/'by-name/frame-interpolation/rife/rife49.pth').is_file():
         raise SystemExit('Shared rife/rife49.pth is not ready; run local-models status on the host. No download attempted.')
-    if not (os.environ.get('GPU_LEASE_ID') or os.environ.get('SLURM_JOB_ID')):
-        raise SystemExit('Run inside a shared GPU reservation (gpu-run/resource-run).')
     old=Image.open(ART/'legacy-body.webp');neutral=old.crop((1500,6000,1800,6300))
     keys=pack.extract(ART/'hover-source.png');meta=json.loads((ART/'poses.json').read_text())
     sheets=[pack.extract(ART/'inbetweens'/f'row{i}.png',5,15) for i in range(4)]
@@ -71,8 +69,6 @@ def main():
             strip.paste(im,(n*300,0))
         strip.save(ART/'transitions'/(m['name']+'.webp'),lossless=True,method=6)
         print('Packed '+m['name'],flush=True)
-    # Process lifetime owns cached model and all GPU memory; the reservation is
-    # held until this process exits, after CUDA cleanup.
     torch.cuda.synchronize()
     print('peak_gpu_bytes='+str(torch.cuda.max_memory_allocated()),flush=True)
 

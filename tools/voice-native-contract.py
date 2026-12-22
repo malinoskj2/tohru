@@ -191,7 +191,6 @@ def exercise(argv, directory, environment, check_extended=False):
 
 
 def main(args):
-    if not os.environ.get("GPU_LEASE_ID"): raise SystemExit("Run inside gpu-run")
     out=Path(args.output).resolve()
     out.mkdir(parents=True,exist_ok=True)
     native=Path(args.native).resolve()

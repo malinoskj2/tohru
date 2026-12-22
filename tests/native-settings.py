@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exclusive GPU-slot integration check with runner-owned private transports."""
+"""Integration check with runner-owned private transports."""
 import argparse
 import json
 import os

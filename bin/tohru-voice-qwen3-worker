@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The high-VRAM voice profile's models, run by tohru-voice under its gpu-run reservation.
+"""The high-VRAM voice profile's models, run by tohru-voice while Tohru is on screen.
 
 Speaks over the private Unix socket named by --socket: each frame is a 4-byte big-endian
 header length, a JSON header, then `bytes` bytes of body. stdout and stderr stay free for

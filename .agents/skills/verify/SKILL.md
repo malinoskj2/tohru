@@ -18,30 +18,26 @@ Run from the checkout under test. Pick the smallest journey that covers the chan
 | Change touches | Journey | Needs |
 | --- | --- | --- |
 | CLI, session integration, anything | `python3 tools/verify/verify.py run session-units --target sandbox` | Python 3.11+, bash |
-| Bar scenes, panels, settings, screen captures, sleeping when idle | `tools/verify/desktop.py run --feature calendar`, `--feature settings`, `--feature screens` or `--feature rest` | Patched Pleamar runtime, sway, grim, dbus-daemon, GPU lease |
+| Bar scenes, panels, settings, screen captures, sleeping when idle | `tools/verify/desktop.py run --feature calendar`, `--feature settings`, `--feature screens` or `--feature rest` | Patched Pleamar runtime, sway, grim, dbus-daemon |
 | Orca integration, voice admission | `python3 tools/verify/verify.py run native-authority --target sandbox --orca-source .tmp/native/source` | Prepared Orca source ([background work](../../../verification/features/background-work.md)) |
 
 ## Launch
 
-Desktop runs take the patched Pleamar 0.8.16 executable explicitly and a GPU
-reservation held through cleanup:
+Desktop runs take the patched Pleamar 0.8.16 executable explicitly:
 
 ```sh
 verify_runtime=/absolute/path/to/patched/bin/pleamar
-gpu-run --vram 4GiB --name 'Tohru desktop verification' -- \
-  tools/verify/desktop.py run --feature calendar --runtime "$verify_runtime"
+tools/verify/desktop.py run --feature calendar --runtime "$verify_runtime"
 ```
 
-Invoke it directly when `GPU_LEASE_ID` is already set. Build a runtime with
-`runtime/README.md`; this skill never downloads, installs or rebuilds anything.
+Build a runtime with `runtime/README.md`; this skill never downloads, installs or rebuilds anything.
 
 ## Doctor
 
 `tools/verify/desktop.py doctor --runtime "$verify_runtime"` and
 `python3 tools/verify/verify.py doctor --scenario SCENARIO --target sandbox --json`
 are read-only. A missing tool, runtime, source or authority is a blocker to
-report, never a reason to use the host session, fabricate a caller or bypass the
-GPU scheduler. `tohru doctor --json` checks an installed desktop, not these runs.
+report, never a reason to use the host session or fabricate a caller. `tohru doctor --json` checks an installed desktop, not these runs.
 
 ## Drive
 

@@ -2,8 +2,8 @@
 """Generate AFK in-between motion with H3 FL2VA between canonical AFK keys.
 
 Each sequence animates from one existing key to another (or back to itself)
-on a uniform background. All sequences run inside one exclusive scheduler
-reservation, one model stage per process. Raw frames stay under
+on a uniform background, one model stage per process. The model needs most of
+the GPU, so free it first. Raw frames stay under
 .tmp/afk-motion/<sequence>/ for matte.py.
 """
 import argparse
@@ -158,8 +158,6 @@ def main():
     names=args.names or list(spec()['sequences'])
     if args.command=='prepare':prepare(names);return 0
     model_dir=preflight()
-    if not os.environ.get('GPU_LEASE_ID'):
-        os.execvp('gpu-run',['gpu-run','--exclusive','--name','Tohru AFK FL2VA in-betweens','--',sys.executable,str(Path(__file__).resolve()),*sys.argv[1:]])
     failed=[]
     for name in names:
         try:run_sequence(name,model_dir,args.steps,spec()['sequences'][name].get('seed',args.seed))
