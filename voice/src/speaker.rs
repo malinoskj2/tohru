@@ -114,10 +114,7 @@ fn yield_point(samples: &[f32], rate: u32, index: usize) -> (usize, usize) {
     };
     let around = index.saturating_sub(rate as usize / 2);
     let reach = (index + rate as usize * 3 / 10).min(samples.len());
-    let peak = (around..reach)
-        .step_by(frame)
-        .map(rms)
-        .fold(0f32, f32::max);
+    let peak = (around..reach).step_by(frame).map(rms).fold(0f32, f32::max);
     let quiet = (peak * 0.12).max(0.006);
     let frames = (index..reach).step_by(frame);
     let (stop, fade) = match frames.clone().find(|&at| rms(at) < quiet) {
@@ -157,7 +154,9 @@ fn piece_timeline(samples: &[f32], rate: u32, phonemes: &str, offset: f64) -> Ve
     let estimate = (chars.len() as f64 * 0.075).max(0.5);
     let length = samples.len() as f64 / f64::from(rate);
     let at = |t: f64| (((t / estimate).clamp(0., 1.)) * chars.len() as f64) as usize;
-    let slice: String = chars[at(offset)..at(offset + length).max(at(offset))].iter().collect();
+    let slice: String = chars[at(offset)..at(offset + length).max(at(offset))]
+        .iter()
+        .collect();
     synthesis::timeline(samples, rate, &slice)
 }
 
@@ -852,30 +851,31 @@ impl Control {
             let mut phonemes = Some(phonemes);
             let mut known = String::new();
             let (mut held, mut offset, mut sent) = (Vec::<f32>::new(), 0., false);
-            let mut send = |samples: Vec<f32>, rate: u32, last: bool, known: &str, sent: &mut bool| {
-                let Some(pieces) = pieces else { return };
-                let mut clip = Clip {
-                    timeline: piece_timeline(&samples, rate, known, offset),
-                    samples,
-                    rate,
-                    phonemes: String::new(),
+            let mut send =
+                |samples: Vec<f32>, rate: u32, last: bool, known: &str, sent: &mut bool| {
+                    let Some(pieces) = pieces else { return };
+                    let mut clip = Clip {
+                        timeline: piece_timeline(&samples, rate, known, offset),
+                        samples,
+                        rate,
+                        phonemes: String::new(),
+                    };
+                    if !*sent {
+                        clip.trim_start();
+                    }
+                    if last {
+                        clip.trim_end();
+                    }
+                    offset += clip.samples.len() as f64 / f64::from(rate);
+                    let _ = pieces.send(Ok(Piece {
+                        text: text.to_owned(),
+                        clip,
+                        profile: "high",
+                        first: !*sent,
+                        last,
+                    }));
+                    *sent = true;
                 };
-                if !*sent {
-                    clip.trim_start();
-                }
-                if last {
-                    clip.trim_end();
-                }
-                offset += clip.samples.len() as f64 / f64::from(rate);
-                let _ = pieces.send(Ok(Piece {
-                    text: text.to_owned(),
-                    clip,
-                    profile: "high",
-                    first: !*sent,
-                    last,
-                }));
-                *sent = true;
-            };
             let mut rate_seen = 0;
             let mut on_audio = |chunk: &[f32], rate| {
                 if pieces.is_none() {
@@ -901,7 +901,13 @@ impl Control {
                 && (sent || !held.is_empty())
                 && pieces.is_some()
             {
-                send(std::mem::take(&mut held), rate_seen, true, &phonemes, &mut sent);
+                send(
+                    std::mem::take(&mut held),
+                    rate_seen,
+                    true,
+                    &phonemes,
+                    &mut sent,
+                );
             }
             (result, phonemes, sent)
         });
@@ -1122,9 +1128,11 @@ impl Control {
                         let tail: Vec<f32> = clip.samples[index..stop]
                             .iter()
                             .copied()
-                            .chain(clip.samples[stop..stop + count].iter().enumerate().map(|(n, s)| {
-                                s * (1. - n as f32 / count.saturating_sub(1).max(1) as f32)
-                            }))
+                            .chain(clip.samples[stop..stop + count].iter().enumerate().map(
+                                |(n, s)| {
+                                    s * (1. - n as f32 / count.saturating_sub(1).max(1) as f32)
+                                },
+                            ))
                             .collect();
                         let mut at = Instant::now();
                         for chunk in tail.chunks(step.max(1)) {
@@ -1391,7 +1399,9 @@ mod tests {
         assert!(!lock(&speaker.state.0).paused);
         assert_eq!(
             captured(),
-            [json!({"event":"speaking","on":true,"conversation":"c1","generation":41,"utterance":3})]
+            [
+                json!({"event":"speaking","on":true,"conversation":"c1","generation":41,"utterance":3})
+            ]
         );
     }
 
@@ -1410,7 +1420,12 @@ mod tests {
         events
             .iter()
             .filter(|e| e["event"] == "mouth" && e["level"] != 0)
-            .map(|e| (e["generation"].as_u64().unwrap(), e["utterance"].as_u64().unwrap()))
+            .map(|e| {
+                (
+                    e["generation"].as_u64().unwrap(),
+                    e["utterance"].as_u64().unwrap(),
+                )
+            })
             .collect()
     }
 
@@ -1537,7 +1552,10 @@ mod tests {
             .high_clip(&job, &mut voices, "Hi.", SpeechTone::Neutral, None)
             .unwrap()
             .unwrap();
-        assert_eq!((clip.rate, clip.samples.len(), streamed), (24000, 2400, false));
+        assert_eq!(
+            (clip.rate, clip.samples.len(), streamed),
+            (24000, 2400, false)
+        );
         assert_eq!(engine, "qwen3-tts voice-tomoko (kuroki_tomoko)");
         let (sender, receiver) = std::sync::mpsc::sync_channel(8);
         let (_, streamed, _) = speaker
@@ -1546,7 +1564,10 @@ mod tests {
             .unwrap();
         let piece = receiver.try_recv().unwrap().unwrap();
         assert!(streamed && piece.first && piece.last && piece.profile == "high");
-        assert!(receiver.try_recv().is_err(), "a short sentence goes as one piece");
+        assert!(
+            receiver.try_recv().is_err(),
+            "a short sentence goes as one piece"
+        );
         assert!(
             speaker
                 .high_clip(&job, &mut voices, "Odd.", SpeechTone::Neutral, None)
