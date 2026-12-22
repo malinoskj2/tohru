@@ -5,6 +5,7 @@ part WallpaperDesktop {
     // One full-screen layer per monitor taking a new wallpaper, between mpvpaper and the windows, mapped
     // only for the sweep. Four slots, written out: a `repeat` does not make surfaces, and a named surface
     // measures itself as `name.width`, not `screen.width`.
+    // The groups need their own `show:`: a closed surface's shader still reads the clock, and that keeps the bar from resting.
 
     image wall_old_0 = from wall_sweep_image.0, 0, 0
     surface wall_sweep_surface_0 {
@@ -12,6 +13,7 @@ part WallpaperDesktop {
         screens: wall_sweep_screen.0; open: wall_sweep_live.0
         layer_namespace: "tohru-wallpaper-sweep"
         group {
+            show: wall_sweep_live.0
             shader: wall_meniscus, wall_sweep.0, if(wall_sweep_old.0, 1, 0), wall_meniscus_clock, 0
             box { from: 0, 0; size: wall_sweep_surface_0.width, wall_sweep_surface_0.height; color: #000000; opacity: 1% }
             image wall_old_0 { at: 0, 0; size: wall_sweep_surface_0.width, wall_sweep_surface_0.height; fit: cover; show: wall_sweep_old.0 }
@@ -24,6 +26,7 @@ part WallpaperDesktop {
         screens: wall_sweep_screen.1; open: wall_sweep_live.1
         layer_namespace: "tohru-wallpaper-sweep"
         group {
+            show: wall_sweep_live.1
             shader: wall_meniscus, wall_sweep.1, if(wall_sweep_old.1, 1, 0), wall_meniscus_clock, 0
             box { from: 0, 0; size: wall_sweep_surface_1.width, wall_sweep_surface_1.height; color: #000000; opacity: 1% }
             image wall_old_1 { at: 0, 0; size: wall_sweep_surface_1.width, wall_sweep_surface_1.height; fit: cover; show: wall_sweep_old.1 }
@@ -36,6 +39,7 @@ part WallpaperDesktop {
         screens: wall_sweep_screen.2; open: wall_sweep_live.2
         layer_namespace: "tohru-wallpaper-sweep"
         group {
+            show: wall_sweep_live.2
             shader: wall_meniscus, wall_sweep.2, if(wall_sweep_old.2, 1, 0), wall_meniscus_clock, 0
             box { from: 0, 0; size: wall_sweep_surface_2.width, wall_sweep_surface_2.height; color: #000000; opacity: 1% }
             image wall_old_2 { at: 0, 0; size: wall_sweep_surface_2.width, wall_sweep_surface_2.height; fit: cover; show: wall_sweep_old.2 }
@@ -48,6 +52,7 @@ part WallpaperDesktop {
         screens: wall_sweep_screen.3; open: wall_sweep_live.3
         layer_namespace: "tohru-wallpaper-sweep"
         group {
+            show: wall_sweep_live.3
             shader: wall_meniscus, wall_sweep.3, if(wall_sweep_old.3, 1, 0), wall_meniscus_clock, 0
             box { from: 0, 0; size: wall_sweep_surface_3.width, wall_sweep_surface_3.height; color: #000000; opacity: 1% }
             image wall_old_3 { at: 0, 0; size: wall_sweep_surface_3.width, wall_sweep_surface_3.height; fit: cover; show: wall_sweep_old.3 }
