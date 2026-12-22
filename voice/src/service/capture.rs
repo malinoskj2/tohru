@@ -233,8 +233,10 @@ fn read_capture(
         filled += count;
         if filled == pcm.len() {
             let samples = pcm
-                .chunks_exact(2)
-                .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.)
                 .collect();
             if sender.send(Input::Frame(epoch, samples)).is_err() {
                 return Ok(());

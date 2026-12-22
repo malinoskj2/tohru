@@ -178,8 +178,10 @@ impl Kokoro {
             "voicepack needs rows of 256 float32 values"
         );
         let pack = bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
             .collect();
         // Match Python Kokoro's thread and default spinning policy. The
         // VAD and turn sessions separately disable worker spinning.
@@ -1047,9 +1049,11 @@ fn espeak_pcm(bytes: Vec<u8>) -> Result<(u32, Vec<f32>)> {
         .context("eSpeak PCM data offset")?;
     ensure!(data.len() % 2 == 0, "partial eSpeak PCM sample");
     let samples: Vec<f32> = data
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take(declared_samples)
-        .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.)
+        .map(|&b| f32::from(i16::from_le_bytes(b)) / 32768.)
         .collect();
     Ok((rate, samples))
 }
