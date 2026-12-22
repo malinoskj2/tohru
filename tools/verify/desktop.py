@@ -247,6 +247,54 @@ class Run:
         (self.evidence / "settings-status.json").write_text(json.dumps(status))
         self.capture("settings")
 
+    def render_ticks(self):
+        # The render's own thread is the oldest of that name; later ones only wait for frames.
+        for task in sorted(Path(f"/proc/{self.app.pid}/task").iterdir(), key=lambda t: int(t.name)):
+            if (task / "comm").read_text().strip() == "render":
+                stat = (task / "stat").read_text().rsplit(")", 1)[1].split()
+                switches = next(int(line.split()[1]) for line in (task / "status").read_text().splitlines()
+                                if line.startswith("voluntary_ctxt_switches"))
+                return int(stat[11]) + int(stat[12]), switches
+        raise RuntimeError("The bar has no render thread")
+
+    def rest(self):
+        """With nothing moving the render thread sleeps, also after the dragon and a panel came and went."""
+        self.phase("drive", feature="rest")
+        seconds = 5
+        measured = {}
+
+        def resting(name):
+            time.sleep(6)
+            before = self.render_ticks()
+            time.sleep(seconds)
+            after = self.render_ticks()
+            ticks, wakes = after[0] - before[0], after[1] - before[1]
+            measured[name] = {"seconds": seconds, "cpu_percent": 100 * ticks / os.sysconf("SC_CLK_TCK") / seconds,
+                              "wakes_per_second": wakes / seconds}
+            (self.evidence / "rest.json").write_text(json.dumps(measured, indent=2) + "\n")
+            # One round per refresh is 60 a second here; the clock and a watched glass wake it a few times.
+            if wakes / seconds > 30:
+                raise RuntimeError(f"The bar does not rest ({name}): {measured[name]}")
+
+        def fact(name, value):
+            self.command([self.runtime, "--say", "tohru", f"fact {name} {value}"])
+
+        resting("idle")
+        fact("ai_dragon_open", 1)
+        self.wait(lambda: self.get("ai_dragon_open") == "true", "shown dragon")
+        time.sleep(1)
+        before = self.render_ticks()
+        time.sleep(1)
+        if self.render_ticks()[1] - before[1] < 30:
+            raise RuntimeError("The dragon is shown but nothing animates")
+        self.capture("dragon-shown")
+        fact("ai_dragon_open", 0)
+        resting("after the dragon")
+        self.cli("panel", "open", "calendar")
+        self.wait(lambda: self.get("cal_open") == "true", "open calendar")
+        self.cli("panel", "close")
+        resting("after a panel")
+
     def screens(self):
         self.phase("drive", feature="screens")
         folder = self.screens_dir
@@ -377,7 +425,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("doctor", "run"))
-    parser.add_argument("--feature", choices=("calendar", "settings", "screens"), default="calendar")
+    parser.add_argument("--feature", choices=("calendar", "settings", "screens", "rest"), default="calendar")
     parser.add_argument("--runtime", type=lambda p: Path(p).resolve())
     args = parser.parse_args()
     if args.operation == "doctor":
