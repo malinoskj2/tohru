@@ -1,5 +1,5 @@
 {
-  "source": "tools/reference/fixtures/workspace/workspace_track.rs EVENTS; source commit 9119cfc23911e7c29bee66ee0ad459c303bbce5e",
+  "source": "tools/reference/fixtures/workspace/workspace_track.rs EVENTS; source commit 8a4c69e70642d7dbf7b9ee86d4f07e196e2f9a1c",
   "seed": "0x0123456789abcdef",
   "simulation_hz": 240,
   "end_ms": 12000,

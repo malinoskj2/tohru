@@ -1,6 +1,6 @@
 """Linux /proc sampler retained from prototype history; CPU/memory only.
 
-Source: 9119cfc23911e7c29bee66ee0ad459c303bbce5e:prototypes/benchmark_gpu.py
+Source: 8a4c69e70642d7dbf7b9ee86d4f07e196e2f9a1c:prototypes/benchmark_gpu.py
 The sample function is byte-identical to that source, extracted without changes.
 """
 from pathlib import Path
