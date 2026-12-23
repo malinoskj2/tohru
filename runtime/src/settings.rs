@@ -113,6 +113,7 @@ pub enum Key {
     AssistantVoiceHighTtsSpeaker,
     AssistantVoiceHighAsrModel,
     AssistantVoiceHighVramMib,
+    AssistantHost,
     AssistantBackend,
     AssistantOrcaBot,
     AssistantOrcaVoiceChat,
@@ -189,6 +190,9 @@ fn valid_model_alias(text: &str) -> bool {
 /// Whether the assistant gets Orca CLI context: detect when installed, always on, or off.
 pub const ASSISTANT_ORCA: [&str; 3] = ["auto", "true", "false"];
 
+/// Which process runs the assistant: the bar (default) or the standalone app.
+pub const ASSISTANT_HOSTS: [&str; 2] = ["bar", "app"];
+
 /// Which backend runs assistant chats: local provider CLIs (default) or an opt-in Orca bot.
 pub const ASSISTANT_BACKENDS: [&str; 2] = ["local", "orca"];
 
@@ -200,7 +204,7 @@ pub const ORCA_OFFLINE_MODES: [&str; 2] = ["error", "local"];
 pub const QUICK_VOICE_TRANSPORTS: [&str; 2] = ["api", "cli"];
 
 impl Key {
-    pub const ALL: [Self; 128] = [
+    pub const ALL: [Self; 129] = [
         Self::ShortcutsMode,
         Self::ShortcutLauncher,
         Self::ShortcutSession,
@@ -289,6 +293,7 @@ impl Key {
         Self::AssistantVoiceHighTtsSpeaker,
         Self::AssistantVoiceHighAsrModel,
         Self::AssistantVoiceHighVramMib,
+        Self::AssistantHost,
         Self::AssistantBackend,
         Self::AssistantOrcaBot,
         Self::AssistantOrcaVoiceChat,
@@ -428,6 +433,7 @@ impl Key {
             Self::AssistantVoiceHighTtsSpeaker => "assistant.voice_profiles.high.tts_speaker",
             Self::AssistantVoiceHighAsrModel => "assistant.voice_profiles.high.asr_model",
             Self::AssistantVoiceHighVramMib => "assistant.voice_profiles.high.vram_mib",
+            Self::AssistantHost => "assistant.host",
             Self::AssistantBackend => "assistant.backend",
             Self::AssistantOrcaBot => "assistant.orca_bot",
             Self::AssistantOrcaVoiceChat => "assistant.orca_voice_chat",
@@ -624,6 +630,7 @@ impl Key {
             Self::AssistantVoiceHighVramMib => {
                 (&["assistant", "voice_profiles", "high"], "vram_mib")
             }
+            Self::AssistantHost => (&["assistant"], "host"),
             Self::AssistantBackend => (&["assistant"], "backend"),
             Self::AssistantOrcaBot => (&["assistant"], "orca_bot"),
             Self::AssistantOrcaVoiceChat => (&["assistant"], "orca_voice_chat"),
@@ -796,6 +803,7 @@ impl Key {
             Self::AssistantTtsVoicepack => Value::Text("tide".to_owned()),
             Self::AssistantVoiceWake => Value::Text(VOICE_WAKE[1].to_owned()),
             Self::AssistantOrca => Value::Text(ASSISTANT_ORCA[0].to_owned()),
+            Self::AssistantHost => Value::Text(ASSISTANT_HOSTS[0].to_owned()),
             Self::AssistantBackend => Value::Text(ASSISTANT_BACKENDS[0].to_owned()),
             Self::AssistantOrcaBot => Value::Text("Tohru".to_owned()),
             Self::AssistantOrcaVoiceChat => Value::Text(ORCA_VOICE_CHATS[0].to_owned()),
@@ -956,6 +964,7 @@ impl Key {
                 true
             }
             Self::AssistantOrca if ASSISTANT_ORCA.contains(&text) => true,
+            Self::AssistantHost if ASSISTANT_HOSTS.contains(&text) => true,
             Self::AssistantBackend if ASSISTANT_BACKENDS.contains(&text) => true,
             Self::AssistantOrcaBot
                 if (1..=64).contains(&text.len())
@@ -1311,6 +1320,21 @@ impl Layer {
                     item.to_string().trim(),
                     LockStyle::DEFAULT.name()
                 ));
+                continue;
+            }
+            // A host this version cannot read must leave the assistant in the bar, never in both.
+            if key == Key::AssistantHost
+                && item
+                    .as_str()
+                    .is_none_or(|text| !ASSISTANT_HOSTS.contains(&text))
+            {
+                warnings.push(format!(
+                    "{}: unknown assistant.host {}; using \"{}\"",
+                    path.display(),
+                    item.to_string().trim(),
+                    ASSISTANT_HOSTS[0]
+                ));
+                values.insert(key, Value::Text(ASSISTANT_HOSTS[0].to_owned()));
                 continue;
             }
             let candidate = if let Some(text) = item.as_str() {

@@ -1458,3 +1458,40 @@ fn needs_you_interval_defaults_to_five_minutes_and_zero_turns_it_off() {
     owner.reload().unwrap();
     assert_eq!(owner.get(key).value, Value::Integer(1440));
 }
+
+#[test]
+fn assistant_host_stays_in_the_bar_unless_it_reads_app() {
+    let files = Fixture::new();
+    fs::write(files.managed(), "").unwrap();
+    let mut owner = files.owner();
+    assert_eq!(
+        owner.get(Key::AssistantHost).value,
+        Value::Text("bar".into())
+    );
+    assert!(
+        owner
+            .set(Key::AssistantHost, Value::Text("both".into()))
+            .is_err()
+    );
+    owner
+        .set(Key::AssistantHost, Value::Text("app".into()))
+        .unwrap();
+    assert_eq!(
+        files.owner().get(Key::AssistantHost).value,
+        Value::Text("app".into())
+    );
+    for unreadable in ["\"App\"", "\"\"", "true", "3", "[\"app\"]"] {
+        fs::write(
+            files.managed(),
+            format!("[assistant]\nhost = {unreadable}\n"),
+        )
+        .unwrap();
+        let owner = files.owner();
+        assert_eq!(
+            owner.get(Key::AssistantHost).value,
+            Value::Text("bar".into()),
+            "{unreadable}"
+        );
+        assert_eq!(owner.warnings().len(), 1, "{unreadable}");
+    }
+}
