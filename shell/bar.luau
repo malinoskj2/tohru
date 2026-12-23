@@ -102,12 +102,7 @@ on("sound_open_request", osd.hide)
 on("sound_toggle", function() if fact.sound_open then osd.hide() end end)
 
 local media = require("media/controller")()
-local puppet = require("assistant/puppet")(require("assistant/full-body"), require("assistant/landing-frames"), require("assistant/sheet-turn")())
-flight = require("assistant/flight")(require("assistant/flight-path"), puppet, require("assistant/flight-actor"))
-flight.outputs(flight_outputs)
-afk = require("assistant/afk-native")(flight.actor)
-afk.configure(tohru_settings.snapshot())
-require("bar/controller")(flight.window)
+require("bar/controller")(function(window) if flight then flight.window(window) end end)
 require("bar/launcher")()
 local calendar = require("calendar/controller")(make_rail(1, 21))
 local network = require("network/controller")(make_rail(8))
@@ -115,27 +110,6 @@ local bluetooth = require("bluetooth/controller")(make_rail(4))
 local wallpaper = require("wallpaper/controller")()
 local tray = require("tray/controller")(function() if close_panels then close_panels("tray") end end)
 local info = require("info/controller")(tohru_info.snapshot, nil, make_rail(3))
-assistant = require("assistant/controller")({
-    provider = function() return tohru_settings.snapshot()["assistant.provider"].value end,
-    choose = function(id) change(function() return tohru_settings.set("assistant.provider", id) end) end,
-    value = function(key) local entry = tohru_settings.snapshot()[key]; return entry and entry.value end,
-})
-assistant.configure_discord()
-voice = require("assistant/voice")(assistant, puppet, flight)
-voice.configure(tohru_settings.snapshot())
-local refreshing_progress = false
-local function refresh_worker_progress()
-    if refreshing_progress then return end
-    local settings = tohru_settings.snapshot()
-    if settings["assistant.backend"].value ~= "orca" then return end
-    refreshing_progress = true
-    run("tohru-assistant", {"quick-progress-refresh", "--bot=" .. settings["assistant.orca_bot"].value},
-        function() refreshing_progress = false end)
-end
-every(8000, refresh_worker_progress)
-refresh_worker_progress()
-require("assistant/screens")()
-needs_you = require("assistant/needs-you")(function(key) local entry = tohru_settings.snapshot()[key]; return entry and entry.value end, assistant.streaming)
 on("setting_assistant", function()
     local key, raw = text.setting_key or "", text.setting_value or ""
     local current = tohru_settings.snapshot()[key]
@@ -164,7 +138,7 @@ function close_panels(keep)
     if keep ~= "wallpaper" then wallpaper.close() end
     if keep ~= "tray" then tray.close() end
     if keep ~= "info" then info.close() end
-    if keep ~= "assistant" then assistant.close() end
+    if assistant and keep ~= "assistant" then assistant.close() end
     if about and keep ~= "about" then about.close() end
     if keep ~= "notifications" then bell.close_center() end
 end
@@ -192,10 +166,55 @@ on("about_open", function() close_panels("about") end)
 on("wall_open_request", function() close_panels("wallpaper") end)
 on("wall_toggle", function() if fact.wall_open then close_panels("wallpaper") end end)
 on("about_toggle", function() if fact.about_visible then close_panels("about") end end)
-on("assistant_open", function() close_panels("assistant") end)
-on("assistant_toggle", function() if fact.ai_open then close_panels("assistant") end end)
-on("assistant_menu", function() if fact.ai_menu_open then close_panels("assistant") end end)
-on("assistant_show_history", function() close_panels("assistant") end)
+local function start_assistant()
+    local puppet = require("assistant/puppet")(require("assistant/full-body"), require("assistant/landing-frames"), require("assistant/sheet-turn")())
+    flight = require("assistant/flight")(require("assistant/flight-path"), puppet, require("assistant/flight-actor"))
+    flight.outputs(flight_outputs)
+    afk = require("assistant/afk-native")(flight.actor)
+    afk.configure(tohru_settings.snapshot())
+    assistant = require("assistant/controller")({
+        provider = function() return tohru_settings.snapshot()["assistant.provider"].value end,
+        choose = function(id) change(function() return tohru_settings.set("assistant.provider", id) end) end,
+        value = function(key) local entry = tohru_settings.snapshot()[key]; return entry and entry.value end,
+    })
+    assistant.configure_discord()
+    voice = require("assistant/voice")(assistant, puppet, flight)
+    voice.configure(tohru_settings.snapshot())
+    local refreshing_progress = false
+    local function refresh_worker_progress()
+        if refreshing_progress then return end
+        local settings = tohru_settings.snapshot()
+        if settings["assistant.backend"].value ~= "orca" then return end
+        refreshing_progress = true
+        run("tohru-assistant", {"quick-progress-refresh", "--bot=" .. settings["assistant.orca_bot"].value},
+            function() refreshing_progress = false end)
+    end
+    every(8000, refresh_worker_progress)
+    refresh_worker_progress()
+    require("assistant/screens")()
+    needs_you = require("assistant/needs-you")(function(key) local entry = tohru_settings.snapshot()[key]; return entry and entry.value end, assistant.streaming)
+    on("assistant_open", function() close_panels("assistant") end)
+    on("assistant_toggle", function() if fact.ai_open then close_panels("assistant") end end)
+    on("assistant_menu", function() if fact.ai_menu_open then close_panels("assistant") end end)
+    on("assistant_show_history", function() close_panels("assistant") end)
+end
+-- One process owns the microphone, the dragon and the alerts, decided once when the bar starts.
+if tohru_settings.snapshot()["assistant.host"].value == "app" then
+    text.assistant_host = "app"
+    assistant = require("assistant-remote")(close_panels, tohru_settings.snapshot)
+else
+    text.assistant_host = "bar"
+    local function claim()
+        local ok, failure = pcall(sys.call, "say", "tohru-assistant", "emit host_yield")
+        -- Told to leave, or too busy to be told: either way the app is still there.
+        if ok or tostring(failure):find("did not take the order", 1, true) or tostring(failure):find("still being told", 1, true) then
+            after(500, claim)
+        else
+            start_assistant()
+        end
+    end
+    claim()
+end
 on("panel_close", function() close_panels() end)
 if fact.bt_open then close_panels("bluetooth") end
 

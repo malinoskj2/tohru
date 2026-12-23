@@ -16,6 +16,8 @@ part AssistantState {
     fact ai_ready = false
     fact ai_ready_slot = 0
     fact ai_menu_open = false
+    // The standalone app's chat or menu is open; the bar only marks its button.
+    fact ai_remote_open = false
     // The voice service has the microphone open.
     fact ai_listening = false
     fact ai_memory_on = true
@@ -48,7 +50,7 @@ part AssistantState {
     text ai_offline_body = ""
     fact ai_voice_failed = false
     prop ai_glow = 0 ~400ms
-    follow ai_glow = if(ai_streaming and not ai_open, 1, 0)
+    follow ai_glow = if(ai_streaming and not ai_open and not ai_remote_open, 1, 0)
     prop ai_dragon_k = 0 ~spring(170, 20)
     follow ai_dragon_k = if(ai_dragon_open or ai_actor_open or ai_turn_shown, 1, 0)
     prop ai_mouth_s = 0 ~70ms

@@ -69,7 +69,7 @@ part RootServiceControls {
     on press root_information { emit info_toggle }
 
     zone box root_assistant { from: root_ai_x, 4; size: 24, 22; corner: 7; active: root_extra >= 3; cursor: pointer; label: "Assistant" }
-    box { from: root_ai_x, 4; size: 24, 22; corner: 7; color: bar_ink; opacity: max(max(ai_open, ai_menu_open) * 16%, max(root_assistant.hover * 10%, root_assistant.pressed * 16%)); show: root_extra >= 3 }
+    box { from: root_ai_x, 4; size: 24, 22; corner: 7; color: bar_ink; opacity: max(max(ai_open, max(ai_menu_open, ai_remote_open)) * 16%, max(root_assistant.hover * 10%, root_assistant.pressed * 16%)); show: root_extra >= 3 }
     // While an answer streams with the popup closed, a glow in the provider's colour breathes behind the mark.
     // Two groups: a group's own `opacity:` is worked out even while its `show:` hides it, and reading `time` keeps the bar awake.
     group {

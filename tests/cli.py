@@ -71,6 +71,25 @@ class Cli(unittest.TestCase):
         self.assertEqual(bad.returncode, 2)
         self.assertEqual(bad.stdout, "")
 
+    def test_assistant_commands_follow_the_process_that_runs_it(self):
+        log = self.path / "requests"
+        self.runtime.write_text(f"""#!/usr/bin/env python3
+import json,os,sys
+role, request = sys.argv[2], sys.argv[3]
+hosts = json.loads(os.environ["HOSTS"])
+if request == "get assistant_host":
+    if role not in hosts: sys.exit(1)
+    print(hosts[role]); sys.exit(0)
+open({str(log)!r}, "a").write(role + " " + request + "\\n")
+""")
+        for hosts, role in (({"tohru": "bar"}, "tohru"), ({"tohru": "bar", "tohru-assistant": "app"}, "tohru"),
+                            ({"tohru": "app", "tohru-assistant": "app"}, "tohru-assistant"), ({"tohru": "app"}, "tohru-assistant"),
+                            ({"tohru-assistant": "app"}, "tohru-assistant"), ({"tohru-assistant": "waiting"}, "tohru"),
+                            ({"tohru": "? no text named assistant_host"}, "tohru"), ({}, "tohru")):
+            log.unlink(missing_ok=True)
+            self.assertEqual(self.invoke("assistant", "toggle", HOSTS=json.dumps(hosts)).returncode, 0)
+            self.assertEqual(log.read_text(), f"{role} emit assistant_toggle\n", hosts)
+
     def test_voice_task_boundary(self):
         chat = "12345678-1234-4234-8234-123456789abc"
         def update(kind="ack", sequence="1", task="workspace", message="I'll create that now."):
