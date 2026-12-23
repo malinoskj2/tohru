@@ -203,17 +203,7 @@ if tohru_settings.snapshot()["assistant.host"].value == "app" then
     text.assistant_host = "app"
     assistant = require("assistant-remote")(close_panels, tohru_settings.snapshot)
 else
-    text.assistant_host = "bar"
-    local function claim()
-        local ok, failure = pcall(sys.call, "say", "tohru-assistant", "emit host_yield")
-        -- Told to leave, or too busy to be told: either way the app is still there.
-        if ok or tostring(failure):find("did not take the order", 1, true) or tostring(failure):find("still being told", 1, true) then
-            after(500, claim)
-        else
-            start_assistant()
-        end
-    end
-    claim()
+    require("assistant-claim")(start_assistant)
 end
 on("panel_close", function() close_panels() end)
 if fact.bt_open then close_panels("bluetooth") end

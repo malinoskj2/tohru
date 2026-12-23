@@ -85,10 +85,23 @@ open({str(log)!r}, "a").write(role + " " + request + "\\n")
         for hosts, role in (({"tohru": "bar"}, "tohru"), ({"tohru": "bar", "tohru-assistant": "app"}, "tohru"),
                             ({"tohru": "app", "tohru-assistant": "app"}, "tohru-assistant"), ({"tohru": "app"}, "tohru-assistant"),
                             ({"tohru-assistant": "app"}, "tohru-assistant"), ({"tohru-assistant": "waiting"}, "tohru"),
-                            ({"tohru": "? no text named assistant_host"}, "tohru"), ({}, "tohru")):
+                            ({"tohru": "? I don't know 'assistant_host'"}, "tohru"), ({}, "tohru"),
+                            ({"tohru": "starting"}, "tohru"), ({"tohru": "starting", "tohru-assistant": "waiting"}, "tohru"),
+                            ({"tohru": "starting", "tohru-assistant": "app"}, "tohru-assistant")):
             log.unlink(missing_ok=True)
             self.assertEqual(self.invoke("assistant", "toggle", HOSTS=json.dumps(hosts)).returncode, 0)
             self.assertEqual(log.read_text(), f"{role} emit assistant_toggle\n", hosts)
+
+    def test_an_alert_is_shown_before_any_process_is_asked(self):
+        shown = self.path / "shown"
+        notify = self.path / "notify"
+        notify.write_text(f'#!/usr/bin/env bash\nprintf "%s|%s" "$1" "$2" > {shown}\n')
+        notify.chmod(0o755)
+        self.runtime.write_text(f"#!/usr/bin/env bash\n[[ -e {shown} ]] || touch {self.path}/early\necho 'the scene is not running' >&2\nexit 1\n")
+        result = self.invoke("assistant", "alert", "Build finished", TOHRU_NOTIFY_CMD=str(notify))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(shown.read_text(), "Tohru|Build finished")
+        self.assertFalse((self.path / "early").exists())
 
     def test_voice_task_boundary(self):
         chat = "12345678-1234-4234-8234-123456789abc"

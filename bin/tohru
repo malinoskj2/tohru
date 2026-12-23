@@ -58,16 +58,14 @@ Inspect status and settings-error for settings results or failure.
 HELP
 }
 fail() { printf '%s\n' "$1" >&2; exit 2; }
-# The bar answers for the assistant unless it says the standalone app does, or only the app is running.
+# The bar answers for the assistant unless it leaves it to the standalone app, or the app holds it still.
 assistant_role() {
     local host
-    if host=$("$pleamar" --say tohru 'get assistant_host' 2>/dev/null) && [[ $host == app ]]; then
-        printf tohru-assistant
-    elif [[ -z $host ]] && host=$("$pleamar" --say tohru-assistant 'get assistant_host' 2>/dev/null) && [[ $host == app ]]; then
-        printf tohru-assistant
-    else
-        printf tohru
+    host=$("$pleamar" --say tohru 'get assistant_host' 2>/dev/null) || host=
+    if [[ $host != app && $host != bar ]]; then
+        host=$("$pleamar" --say tohru-assistant 'get assistant_host' 2>/dev/null) || host=
     fi
+    if [[ $host == app ]]; then printf tohru-assistant; else printf tohru; fi
 }
 bin_dir=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 [[ -n ${TOHRU_RUNTIME:-} || ! -x $bin_dir/pleamar ]] || export TOHRU_RUNTIME=$bin_dir/pleamar
@@ -323,7 +321,8 @@ case ${1:-help} in
         exec "$pleamar" --say "$(assistant_role)" 'get ai_afk_status'
         ;;
     assistant)
-        role=$(assistant_role)
+        # An alert shows its notification before it asks who holds the assistant.
+        [[ ${2:-} == alert ]] || role=$(assistant_role)
         helper=${TOHRU_ASSISTANT:-$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/tohru-assistant}
         conv_id_ok() {
             [[ $1 =~ ^([0-9a-fA-F]{4,32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$ ]]
@@ -439,7 +438,7 @@ case ${1:-help} in
                         org.freedesktop.Notifications Notify 'susssasa{sv}i' \
                         Tohru 0 "" "$title" "$msg" 0 0 6000 >/dev/null 2>&1 || true
                 fi
-                exec "$pleamar" --say "$role" "text ai_alert_chat $chat_id" "text ai_alert_text $msg" "emit assistant_alert $speak"
+                exec "$pleamar" --say "$(assistant_role)" "text ai_alert_chat $chat_id" "text ai_alert_text $msg" "emit assistant_alert $speak"
                 ;;
             orca)
                 [[ ${3:-} == init ]] || fail 'Usage: tohru assistant orca init [--bot NAME] [--no-migrate] [--force-soul]'

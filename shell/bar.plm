@@ -31,7 +31,8 @@ scene Tohru {
  text settings_status = "{}"
  text settings_error = ""
  text managed_config = ""
- text assistant_host = "bar"
+ text assistant_host = "starting"
+ event assistant_free ->
  event assistant_remote_state ->
  text routing_error = ""
  text output_request = ""
