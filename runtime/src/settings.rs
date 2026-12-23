@@ -118,6 +118,7 @@ pub enum Key {
     AssistantOrcaBot,
     AssistantOrcaVoiceChat,
     AssistantOrcaOffline,
+    AssistantOrcaTransport,
     AssistantOrcaNeedsYouMinutes,
     AssistantQuickVoiceModel,
     AssistantQuickVoiceEffort,
@@ -190,6 +191,8 @@ fn valid_model_alias(text: &str) -> bool {
 /// Whether the assistant gets Orca CLI context: detect when installed, always on, or off.
 pub const ASSISTANT_ORCA: [&str; 3] = ["auto", "true", "false"];
 
+/// How the assistant reaches Orca: its patched desktop commands, or the ones Orca ships.
+pub const ORCA_TRANSPORTS: [&str; 2] = ["patched", "stock"];
 /// Which process runs the assistant: the bar (default) or the standalone app.
 pub const ASSISTANT_HOSTS: [&str; 2] = ["bar", "app"];
 
@@ -204,7 +207,7 @@ pub const ORCA_OFFLINE_MODES: [&str; 2] = ["error", "local"];
 pub const QUICK_VOICE_TRANSPORTS: [&str; 2] = ["api", "cli"];
 
 impl Key {
-    pub const ALL: [Self; 129] = [
+    pub const ALL: [Self; 130] = [
         Self::ShortcutsMode,
         Self::ShortcutLauncher,
         Self::ShortcutSession,
@@ -298,6 +301,7 @@ impl Key {
         Self::AssistantOrcaBot,
         Self::AssistantOrcaVoiceChat,
         Self::AssistantOrcaOffline,
+        Self::AssistantOrcaTransport,
         Self::AssistantOrcaNeedsYouMinutes,
         Self::AssistantQuickVoiceModel,
         Self::AssistantQuickVoiceEffort,
@@ -438,6 +442,7 @@ impl Key {
             Self::AssistantOrcaBot => "assistant.orca_bot",
             Self::AssistantOrcaVoiceChat => "assistant.orca_voice_chat",
             Self::AssistantOrcaOffline => "assistant.orca_offline",
+            Self::AssistantOrcaTransport => "assistant.orca_transport",
             Self::AssistantOrcaNeedsYouMinutes => "assistant.orca_needs_you_minutes",
             Self::AssistantQuickVoiceModel => "assistant.quick_voice_model",
             Self::AssistantQuickVoiceEffort => "assistant.quick_voice_effort",
@@ -635,6 +640,7 @@ impl Key {
             Self::AssistantOrcaBot => (&["assistant"], "orca_bot"),
             Self::AssistantOrcaVoiceChat => (&["assistant"], "orca_voice_chat"),
             Self::AssistantOrcaOffline => (&["assistant"], "orca_offline"),
+            Self::AssistantOrcaTransport => (&["assistant"], "orca_transport"),
             Self::AssistantOrcaNeedsYouMinutes => (&["assistant"], "orca_needs_you_minutes"),
             Self::AssistantQuickVoiceModel => (&["assistant"], "quick_voice_model"),
             Self::AssistantQuickVoiceEffort => (&["assistant"], "quick_voice_effort"),
@@ -808,6 +814,7 @@ impl Key {
             Self::AssistantOrcaBot => Value::Text("Tohru".to_owned()),
             Self::AssistantOrcaVoiceChat => Value::Text(ORCA_VOICE_CHATS[0].to_owned()),
             Self::AssistantOrcaOffline => Value::Text(ORCA_OFFLINE_MODES[0].to_owned()),
+            Self::AssistantOrcaTransport => Value::Text(ORCA_TRANSPORTS[0].to_owned()),
             Self::AssistantQuickVoiceTransport => Value::Text(QUICK_VOICE_TRANSPORTS[0].to_owned()),
             Self::AssistantOrcaNeedsYouMinutes => Value::Integer(5),
             Self::AssistantQuickVoiceModel => Value::Text(QUICK_VOICE_MODEL.to_owned()),
@@ -978,6 +985,7 @@ impl Key {
             }
             Self::AssistantOrcaVoiceChat if ORCA_VOICE_CHATS.contains(&text) => true,
             Self::AssistantOrcaOffline if ORCA_OFFLINE_MODES.contains(&text) => true,
+            Self::AssistantOrcaTransport if ORCA_TRANSPORTS.contains(&text) => true,
             Self::AssistantQuickVoiceTransport if QUICK_VOICE_TRANSPORTS.contains(&text) => true,
             Self::AssistantTtsVoicepack
                 if (1..=64).contains(&text.len())

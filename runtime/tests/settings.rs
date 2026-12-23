@@ -993,6 +993,7 @@ fn assistant_backend_defaults_to_local_and_validates_opt_in_orca_settings() {
         (Key::AssistantOrcaBot, Value::Text("Tohru;rm".into())),
         (Key::AssistantOrcaVoiceChat, Value::Text("thread".into())),
         (Key::AssistantOrcaOffline, Value::Text("fallback".into())),
+        (Key::AssistantOrcaTransport, Value::Text("auto".into())),
         (Key::AssistantQuickVoiceModel, Value::Text("gpt-6".into())),
         (Key::AssistantQuickVoiceModel, Value::Text(String::new())),
         (
